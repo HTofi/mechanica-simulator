@@ -1,5 +1,5 @@
 use crate::model::{BodyType, JointKind, ObjectId, Scene};
-use eframe::egui::{ComboBox, DragValue, Grid, RichText, Ui};
+use eframe::egui::{Color32, ComboBox, DragValue, Grid, RichText, Ui};
 
 #[derive(Default)]
 pub struct InspectorResult {
@@ -17,7 +17,15 @@ pub fn show(
     ui.heading("Inspector");
     ui.separator();
     if let Some(body) = selected.and_then(|id| scene.body_mut(id)) {
-        ui.label(RichText::new(format!("{} {}", body.shape.icon(), body.name)).strong());
+        let [red, green, blue] = body.shape.icon_color();
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(body.shape.icon())
+                    .color(Color32::from_rgb(red, green, blue))
+                    .strong(),
+            );
+            ui.label(RichText::new(&body.name).strong());
+        });
         ui.add_enabled_ui(!locked, |ui| {
             Grid::new("body_properties").num_columns(2).show(ui, |ui| {
                 ui.label("Name");

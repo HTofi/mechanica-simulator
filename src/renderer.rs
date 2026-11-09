@@ -28,9 +28,7 @@ pub fn draw_background(
             );
             let world = camera.screen_to_world(viewport, screen);
             let sky = mix_color(SKY_TOP, SKY_BOTTOM, row as f32 / ROWS as f32);
-            let dimming = kill_radius.map_or(0.0, |radius| {
-                smooth_step((world.length() / radius - 0.15) / 0.85)
-            });
+            let dimming = background_dimming(world, kill_radius);
             mesh.colored_vertex(screen, mix_color(sky, NIGHT, dimming));
         }
     }
@@ -46,6 +44,12 @@ pub fn draw_background(
     if let Some(radius) = kill_radius {
         draw_stars(painter, viewport, camera, radius);
     }
+}
+
+fn background_dimming(world: Vec2, kill_radius: Option<f32>) -> f32 {
+    kill_radius.map_or(0.0, |radius| {
+        smooth_step((world.length() / radius - 0.15) / 0.85)
+    })
 }
 
 fn mix_color(a: Color32, b: Color32, amount: f32) -> Color32 {
@@ -72,32 +76,30 @@ fn hash01(mut value: u32) -> f32 {
 }
 
 fn draw_stars(painter: &Painter, viewport: Rect, camera: Camera, radius: f32) {
-    let spacing = radius / 14.0;
-    let top_left = camera.screen_to_world(viewport, viewport.left_top());
-    let bottom_right = camera.screen_to_world(viewport, viewport.right_bottom());
-    let min_x = (bottom_right.x / spacing).floor() as i32 - 1;
-    let max_x = (top_left.x / spacing).ceil() as i32 + 1;
-    let min_y = (bottom_right.y / spacing).floor() as i32 - 1;
-    let max_y = (top_left.y / spacing).ceil() as i32 + 1;
-    for cell_y in min_y..=max_y {
-        for cell_x in min_x..=max_x {
+    const SPACING: f32 = 72.0;
+    let columns = (viewport.width() / SPACING).ceil() as i32;
+    let rows = (viewport.height() / SPACING).ceil() as i32;
+    for cell_y in 0..=rows {
+        for cell_x in 0..=columns {
             let seed =
                 (cell_x as u32).wrapping_mul(0x9e3779b1) ^ (cell_y as u32).wrapping_mul(0x85ebca6b);
-            let world = Vec2::new(
-                (cell_x as f32 + 0.1 + hash01(seed) * 0.8) * spacing,
-                (cell_y as f32 + 0.1 + hash01(seed ^ 1) * 0.8) * spacing,
+            let screen = pos2(
+                viewport.left() + (cell_x as f32 + 0.1 + hash01(seed) * 0.8) * SPACING,
+                viewport.top() + (cell_y as f32 + 0.1 + hash01(seed ^ 1) * 0.8) * SPACING,
             );
-            let visibility = smooth_step((world.length() / radius - 0.35) / 0.65);
+            let world = camera.screen_to_world(viewport, screen);
+            let dimming = background_dimming(world, Some(radius));
+            let visibility = smooth_step((dimming - 0.08) / 0.72);
             if visibility == 0.0 {
                 continue;
             }
-            let brightness = 100.0 + hash01(seed ^ 2) * 155.0;
+            let brightness = 200.0 + hash01(seed ^ 2) * 55.0;
             let alpha = (visibility * brightness).round() as u8;
-            let size = 0.5 + hash01(seed ^ 3) * 1.1;
+            let size = 0.9 + hash01(seed ^ 3) * 1.3;
             painter.circle_filled(
-                camera.world_to_screen(viewport, world),
+                screen,
                 size,
-                Color32::from_rgba_unmultiplied(225, 236, 255, alpha),
+                Color32::from_rgba_unmultiplied(235, 242, 255, alpha),
             );
         }
     }
@@ -222,9 +224,7 @@ fn draw_body(painter: &Painter, viewport: Rect, camera: Camera, body: &Body, sel
             painter.circle(center, radius_pixels, color, stroke);
             let marker =
                 camera.world_to_screen(viewport, body.world_point(Vec2::new(*radius * 0.8, 0.0)));
-            let marker_radius = (radius_pixels * 0.12)
-                .clamp(1.5, 5.0)
-                .min(radius_pixels * 0.3);
+            let marker_radius = (radius_pixels * 0.12).max(1.5).min(radius_pixels * 0.3);
             painter.circle_filled(marker, marker_radius, Color32::WHITE);
         }
         Shape::Box { half_extents } => {
@@ -325,4 +325,17 @@ fn grid_spacing(pixels_per_meter: f32) -> f32 {
         .map(|multiplier| multiplier * magnitude)
         .find(|spacing| *spacing >= target)
         .unwrap_or(10.0 * magnitude)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn background_dimming_tracks_kill_radius() {
+        assert_eq!(background_dimming(Vec2::ZERO, Some(100.0)), 0.0);
+        assert_eq!(background_dimming(Vec2::new(100.0, 0.0), Some(100.0)), 1.0);
+        assert_eq!(background_dimming(Vec2::new(200.0, 0.0), Some(100.0)), 1.0);
+        assert_eq!(background_dimming(Vec2::new(200.0, 0.0), None), 0.0);
+    }
 }

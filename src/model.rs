@@ -108,6 +108,14 @@ impl Shape {
         }
     }
 
+    pub fn icon_color(&self) -> [u8; 3] {
+        match self {
+            Self::Circle { .. } => [90, 210, 255],
+            Self::Box { .. } => [255, 145, 100],
+            Self::Polygon { .. } => [190, 150, 255],
+        }
+    }
+
     pub fn area(&self) -> f32 {
         match self {
             Self::Circle { radius } => PI * radius * radius,

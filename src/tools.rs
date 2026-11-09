@@ -50,6 +50,19 @@ impl Tool {
         }
     }
 
+    pub fn icon_color(self) -> [u8; 3] {
+        match self {
+            Self::Select => [240, 190, 80],
+            Self::Box => [255, 145, 100],
+            Self::Circle => [90, 210, 255],
+            Self::Polygon => [190, 150, 255],
+            Self::Plane => [150, 205, 120],
+            Self::Axle => [255, 205, 80],
+            Self::Spring => [90, 225, 190],
+            Self::Delete => [255, 110, 120],
+        }
+    }
+
     pub fn shortcut(self) -> &'static str {
         match self {
             Self::Select => "V",

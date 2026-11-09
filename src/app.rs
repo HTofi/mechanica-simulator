@@ -51,6 +51,8 @@ pub struct SandboxApp {
     inspector_width: f32,
     font_size: f32,
     font_size_draft: f32,
+    button_hue: f32,
+    button_hue_draft: f32,
     normal_window_size: [f32; 2],
     window_maximized: bool,
     show_help: bool,
@@ -62,24 +64,8 @@ pub struct SandboxApp {
 
 impl SandboxApp {
     pub fn new(context: &eframe::CreationContext<'_>) -> Self {
-        let mut visuals = egui::Visuals::dark();
-        visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(61, 75, 96);
-        visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(75, 100, 133);
-        visuals.widgets.active.weak_bg_fill = Color32::from_rgb(90, 125, 168);
-        visuals.widgets.open.weak_bg_fill = Color32::from_rgb(70, 91, 120);
-        for widget in [
-            &mut visuals.widgets.inactive,
-            &mut visuals.widgets.hovered,
-            &mut visuals.widgets.active,
-            &mut visuals.widgets.open,
-        ] {
-            widget.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(140, 163, 193));
-            widget.fg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(245, 248, 252));
-        }
-        visuals.selection.bg_fill = Color32::from_rgb(43, 108, 168);
-        visuals.selection.stroke = egui::Stroke::new(1.0, Color32::WHITE);
-        context.egui_ctx.set_visuals(visuals);
         let preferences = scene_io::load_preferences();
+        Self::apply_button_hue(&context.egui_ctx, preferences.button_hue);
         let font_size = preferences.font_size;
         Self::apply_font_size(&context.egui_ctx, font_size);
         let recovered = scene_io::load_recovery();
@@ -111,6 +97,8 @@ impl SandboxApp {
             inspector_width: preferences.inspector_width,
             font_size,
             font_size_draft: font_size,
+            button_hue: preferences.button_hue,
+            button_hue_draft: preferences.button_hue,
             normal_window_size: preferences.window_size,
             window_maximized: preferences.maximized,
             show_help: false,
@@ -132,12 +120,43 @@ impl SandboxApp {
         });
     }
 
+    fn theme_color(hue: f32, saturation: f32, value: f32) -> Color32 {
+        egui::epaint::Hsva {
+            h: hue / 360.0,
+            s: saturation,
+            v: value,
+            a: 1.0,
+        }
+        .into()
+    }
+
+    fn apply_button_hue(context: &egui::Context, hue: f32) {
+        let mut visuals = egui::Visuals::dark();
+        visuals.widgets.inactive.weak_bg_fill = Self::theme_color(hue, 0.24, 0.38);
+        visuals.widgets.hovered.weak_bg_fill = Self::theme_color(hue, 0.32, 0.5);
+        visuals.widgets.active.weak_bg_fill = Self::theme_color(hue, 0.4, 0.64);
+        visuals.widgets.open.weak_bg_fill = Self::theme_color(hue, 0.3, 0.45);
+        for widget in [
+            &mut visuals.widgets.inactive,
+            &mut visuals.widgets.hovered,
+            &mut visuals.widgets.active,
+            &mut visuals.widgets.open,
+        ] {
+            widget.bg_stroke = egui::Stroke::new(1.0, Self::theme_color(hue, 0.35, 0.72));
+            widget.fg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(245, 248, 252));
+        }
+        visuals.selection.bg_fill = Self::theme_color(hue, 0.58, 0.66);
+        visuals.selection.stroke = egui::Stroke::new(1.0, Color32::WHITE);
+        context.set_visuals(visuals);
+    }
+
     fn save_preferences(&mut self) {
         let preferences = scene_io::Preferences {
             font_size: self.font_size,
             inspector_width: self.inspector_width,
             window_size: self.normal_window_size,
             maximized: self.window_maximized,
+            button_hue: self.button_hue,
         };
         if let Err(error) = scene_io::save_preferences(&preferences) {
             self.status = error;
@@ -675,6 +694,11 @@ impl SandboxApp {
                     ui.label("Font size");
                     ui.add(egui::Slider::new(&mut self.font_size_draft, 12.0..=24.0).suffix(" px"));
                 });
+                ui.horizontal(|ui| {
+                    ui.label("Button hue");
+                    ui.add(egui::Slider::new(&mut self.button_hue_draft, 0.0..=360.0).suffix("°"));
+                    ui.colored_label(Self::theme_color(self.button_hue_draft, 0.55, 0.9), "■");
+                });
                 ui.separator();
                 let previous = self.scene.clone();
                 let mut scene_changed = false;
@@ -726,7 +750,27 @@ impl SandboxApp {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             for tool in Tool::ALL {
-                let text = format!("{} {}  {}", tool.icon(), tool.label(), tool.shortcut());
+                let [red, green, blue] = tool.icon_color();
+                let font_id = egui::TextStyle::Body.resolve(ui.style());
+                let mut text = egui::text::LayoutJob::default();
+                text.append(
+                    tool.icon(),
+                    0.0,
+                    egui::TextFormat {
+                        font_id: font_id.clone(),
+                        color: Color32::from_rgb(red, green, blue),
+                        ..Default::default()
+                    },
+                );
+                text.append(
+                    &format!(" {}  {}", tool.label(), tool.shortcut()),
+                    0.0,
+                    egui::TextFormat {
+                        font_id,
+                        color: Color32::from_rgb(245, 248, 252),
+                        ..Default::default()
+                    },
+                );
                 if ui
                     .selectable_label(self.tool == tool, text)
                     .on_hover_text(tool.hint())
@@ -1224,6 +1268,13 @@ impl eframe::App for SandboxApp {
         {
             self.font_size = self.font_size_draft;
             Self::apply_font_size(&context, self.font_size);
+            self.save_preferences();
+        }
+        if !context.input(|input| input.pointer.primary_down())
+            && self.button_hue_draft != self.button_hue
+        {
+            self.button_hue = self.button_hue_draft;
+            Self::apply_button_hue(&context, self.button_hue);
             self.save_preferences();
         }
     }
