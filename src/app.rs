@@ -687,7 +687,10 @@ impl SandboxApp {
                 }
             });
             ui.menu_button("Settings", |ui| {
-                ui.checkbox(&mut self.show_inspector, "Show inspector");
+                ui.checkbox(
+                    &mut self.show_inspector,
+                    RichText::new("Show inspector").color(Color32::from_rgb(235, 240, 248)),
+                );
                 ui.horizontal(|ui| {
                     ui.label("Font size");
                     ui.add(egui::Slider::new(&mut self.font_size_draft, 12.0..=24.0).suffix(" px"));
@@ -702,7 +705,14 @@ impl SandboxApp {
                 let mut scene_changed = false;
                 ui.add_enabled_ui(!self.running, |ui| {
                     let mut enabled = self.scene.kill_radius.is_some();
-                    if ui.checkbox(&mut enabled, "Remove distant bodies").changed() {
+                    if ui
+                        .checkbox(
+                            &mut enabled,
+                            RichText::new("Remove distant bodies")
+                                .color(Color32::from_rgb(235, 240, 248)),
+                        )
+                        .changed()
+                    {
                         self.scene.kill_radius = enabled.then_some(100.0);
                         scene_changed = true;
                     }
@@ -734,8 +744,14 @@ impl SandboxApp {
                 self.redo();
             }
             ui.separator();
-            ui.checkbox(&mut self.snap, "Snap");
-            ui.checkbox(&mut self.show_grid, "Grid");
+            ui.checkbox(
+                &mut self.snap,
+                RichText::new("Snap").color(Color32::from_rgb(235, 240, 248)),
+            );
+            ui.checkbox(
+                &mut self.show_grid,
+                RichText::new("Grid").color(Color32::from_rgb(235, 240, 248)),
+            );
             if ui.button("Reset camera").clicked() {
                 self.camera = Camera::default();
             }
@@ -750,6 +766,12 @@ impl SandboxApp {
             for tool in Tool::ALL {
                 let [red, green, blue] = tool.icon_color();
                 let font_id = egui::TextStyle::Body.resolve(ui.style());
+                let selected = self.tool == tool;
+                let text_color = if selected {
+                    Color32::from_rgb(24, 30, 38)
+                } else {
+                    Color32::from_rgb(235, 240, 248)
+                };
                 let mut text = egui::text::LayoutJob::default();
                 text.append(
                     tool.icon(),
@@ -765,12 +787,12 @@ impl SandboxApp {
                     0.0,
                     egui::TextFormat {
                         font_id,
-                        color: Color32::from_rgb(24, 30, 38),
+                        color: text_color,
                         ..Default::default()
                     },
                 );
                 if ui
-                    .selectable_label(self.tool == tool, text)
+                    .selectable_label(selected, text)
                     .on_hover_text(tool.hint())
                     .clicked()
                 {
