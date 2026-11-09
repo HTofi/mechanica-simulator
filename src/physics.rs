@@ -251,7 +251,14 @@ impl Physics {
             let target = vector(drag.target);
             let point_velocity =
                 body.linvel() + vector(Vec2::new(-offset.y, offset.x)) * body.angvel();
-            let force = (target - at_point) * 180.0 - point_velocity * 18.0;
+            let inverse_effective_mass = body.mass().recip()
+                + offset.length_squared()
+                    * body.mass_properties().effective_angular_inertia().recip();
+            let effective_mass = inverse_effective_mass.recip();
+            let frequency = 15.0;
+            let stiffness = effective_mass * frequency.powi(2);
+            let damping = 2.0 * effective_mass * frequency;
+            let force = (target - at_point) * stiffness - point_velocity * damping;
             applications.push((handle, at_point, force));
         }
         for (handle, at_point, force) in applications {
@@ -467,6 +474,40 @@ mod tests {
         assert!(
             (after_release - after_drag).abs() < 0.0001,
             "angular velocity changed from {after_drag} to {after_release} after release"
+        );
+    }
+
+    #[test]
+    fn stress_ball_mouse_drag_remains_stable() {
+        let mut scene = crate::examples::stress();
+        let mut physics = Physics::new(&scene);
+        for _ in 0..120 {
+            physics.step(&mut scene, None);
+        }
+        let local_anchor = Vec2::new(0.18, 0.0);
+        let target = {
+            let body = physics.rigid_body(491).unwrap();
+            vec2(body.position().transform_point(vector(local_anchor))) + Vec2::new(0.0, 1.0)
+        };
+        let mut max_speed = 0.0_f32;
+        let mut max_angular_speed = 0.0_f32;
+        for _ in 0..240 {
+            physics.step(
+                &mut scene,
+                Some(MouseDrag {
+                    body: 491,
+                    local_anchor,
+                    target,
+                }),
+            );
+            let body = physics.rigid_body(491).unwrap();
+            max_speed = max_speed.max(body.linvel().length());
+            max_angular_speed = max_angular_speed.max(body.angvel().abs());
+        }
+        assert!(max_speed < 20.0, "maximum speed was {max_speed}");
+        assert!(
+            max_angular_speed < 30.0,
+            "maximum angular speed was {max_angular_speed}"
         );
     }
 
