@@ -1,0 +1,199 @@
+use crate::model::{Body, BodyType, Joint, JointKind, Scene, Shape, Vec2};
+
+pub fn starter() -> Scene {
+    let mut scene = named("Playground");
+    add_ground(&mut scene, 8.0);
+    let colors = [
+        [83, 156, 214, 255],
+        [224, 122, 95, 255],
+        [125, 211, 192, 255],
+    ];
+    for (index, color) in colors.into_iter().enumerate() {
+        let mut body = Body::new(
+            scene.next_id(),
+            Shape::Box {
+                half_extents: Vec2::new(0.65, 0.35),
+            },
+            Vec2::new(-2.0, 0.4 + index as f32 * 0.75),
+        );
+        body.color = color;
+        scene.bodies.push(body);
+    }
+    let mut ball = Body::new(
+        scene.next_id(),
+        Shape::Circle { radius: 0.65 },
+        Vec2::new(2.0, 3.0),
+    );
+    ball.color = [240, 190, 80, 255];
+    ball.restitution = 0.55;
+    scene.bodies.push(ball);
+    scene
+}
+
+pub fn stack() -> Scene {
+    let mut scene = named("Box Stack");
+    add_ground(&mut scene, 7.0);
+    for row in 0..7 {
+        for column in 0..(7 - row) {
+            let mut body = Body::new(
+                scene.next_id(),
+                Shape::Box {
+                    half_extents: Vec2::new(0.42, 0.42),
+                },
+                Vec2::new(
+                    (column as f32 - (6 - row) as f32 / 2.0) * 0.88,
+                    0.45 + row as f32 * 0.88,
+                ),
+            );
+            body.color = if row % 2 == 0 {
+                [83, 156, 214, 255]
+            } else {
+                [125, 211, 192, 255]
+            };
+            scene.bodies.push(body);
+        }
+    }
+    scene
+}
+
+pub fn pendulum() -> Scene {
+    let mut scene = named("Pendulum");
+    let mut ball = Body::new(
+        scene.next_id(),
+        Shape::Circle { radius: 0.45 },
+        Vec2::new(0.0, 3.0),
+    );
+    ball.color = [224, 122, 95, 255];
+    ball.friction = 0.1;
+    let ball_id = ball.id;
+    scene.bodies.push(ball);
+    scene.joints.push(Joint {
+        id: scene.next_id(),
+        body_a: None,
+        body_b: Some(ball_id),
+        anchor_a: Vec2::new(0.0, 5.0),
+        anchor_b: Vec2::new(0.0, 2.0),
+        kind: JointKind::Revolute {
+            motor_enabled: false,
+            motor_speed: 2.0,
+            motor_torque: 10.0,
+        },
+    });
+    scene
+}
+
+pub fn motorized_wheel() -> Scene {
+    let mut scene = named("Motorized Wheel");
+    add_ground(&mut scene, 6.0);
+    let mut wheel = Body::new(
+        scene.next_id(),
+        Shape::Circle { radius: 1.0 },
+        Vec2::new(0.0, 1.05),
+    );
+    wheel.color = [240, 190, 80, 255];
+    wheel.friction = 0.9;
+    let wheel_id = wheel.id;
+    scene.bodies.push(wheel);
+    scene.joints.push(Joint {
+        id: scene.next_id(),
+        body_a: None,
+        body_b: Some(wheel_id),
+        anchor_a: Vec2::new(0.0, 1.05),
+        anchor_b: Vec2::ZERO,
+        kind: JointKind::Revolute {
+            motor_enabled: true,
+            motor_speed: 3.0,
+            motor_torque: 20.0,
+        },
+    });
+    scene
+}
+
+pub fn spring() -> Scene {
+    let mut scene = named("Spring");
+    let mut body = Body::new(
+        scene.next_id(),
+        Shape::Box {
+            half_extents: Vec2::new(0.6, 0.35),
+        },
+        Vec2::new(0.0, 3.0),
+    );
+    body.color = [125, 211, 192, 255];
+    let body_id = body.id;
+    scene.bodies.push(body);
+    scene.joints.push(Joint {
+        id: scene.next_id(),
+        body_a: None,
+        body_b: Some(body_id),
+        anchor_a: Vec2::new(0.0, 6.0),
+        anchor_b: Vec2::ZERO,
+        kind: JointKind::Spring {
+            rest_length: 3.0,
+            stiffness: 12.0,
+            damping: 0.8,
+        },
+    });
+    scene
+}
+
+pub fn stress() -> Scene {
+    let mut scene = named("Stress Test — 500 Bodies");
+    add_ground(&mut scene, 12.0);
+    for row in 0..25 {
+        for column in 0..20 {
+            let mut body = Body::new(
+                scene.next_id(),
+                Shape::Circle { radius: 0.18 },
+                Vec2::new((column - 10) as f32 * 0.43, 0.3 + row as f32 * 0.43),
+            );
+            body.color = if (row + column) % 3 == 0 {
+                [224, 122, 95, 255]
+            } else {
+                [83, 156, 214, 255]
+            };
+            scene.bodies.push(body);
+        }
+    }
+    scene
+}
+
+fn named(name: &str) -> Scene {
+    Scene {
+        name: name.into(),
+        ..Scene::default()
+    }
+}
+
+fn add_ground(scene: &mut Scene, half_width: f32) {
+    let mut ground = Body::new(
+        scene.next_id(),
+        Shape::Box {
+            half_extents: Vec2::new(half_width, 0.2),
+        },
+        Vec2::new(0.0, -0.2),
+    );
+    ground.name = "Ground".into();
+    ground.body_type = BodyType::Static;
+    ground.color = [75, 84, 94, 255];
+    ground.friction = 0.8;
+    scene.bodies.push(ground);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_examples_are_valid() {
+        for scene in [
+            starter(),
+            stack(),
+            pendulum(),
+            motorized_wheel(),
+            spring(),
+            stress(),
+        ] {
+            scene.validate().unwrap();
+        }
+    }
+}

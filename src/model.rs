@@ -1,0 +1,474 @@
+use serde::{Deserialize, Serialize};
+use std::f32::consts::PI;
+use std::ops::{Add, AddAssign, Div, Mul, Sub, SubAssign};
+
+pub type ObjectId = u64;
+pub const SCENE_VERSION: u32 = 1;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Vec2 {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Vec2 {
+    pub const ZERO: Self = Self { x: 0.0, y: 0.0 };
+
+    pub const fn new(x: f32, y: f32) -> Self {
+        Self { x, y }
+    }
+
+    pub fn length(self) -> f32 {
+        self.length_squared().sqrt()
+    }
+
+    pub fn length_squared(self) -> f32 {
+        self.x * self.x + self.y * self.y
+    }
+
+    pub fn cross(self, other: Self) -> f32 {
+        self.x * other.y - self.y * other.x
+    }
+
+    pub fn distance(self, other: Self) -> f32 {
+        (self - other).length()
+    }
+
+    pub fn rotate(self, angle: f32) -> Self {
+        let (sin, cos) = angle.sin_cos();
+        Self::new(self.x * cos - self.y * sin, self.x * sin + self.y * cos)
+    }
+
+    pub fn is_finite(self) -> bool {
+        self.x.is_finite() && self.y.is_finite()
+    }
+}
+
+impl Add for Vec2 {
+    type Output = Self;
+    fn add(self, rhs: Self) -> Self::Output {
+        Self::new(self.x + rhs.x, self.y + rhs.y)
+    }
+}
+
+impl AddAssign for Vec2 {
+    fn add_assign(&mut self, rhs: Self) {
+        *self = *self + rhs;
+    }
+}
+
+impl Sub for Vec2 {
+    type Output = Self;
+    fn sub(self, rhs: Self) -> Self::Output {
+        Self::new(self.x - rhs.x, self.y - rhs.y)
+    }
+}
+
+impl SubAssign for Vec2 {
+    fn sub_assign(&mut self, rhs: Self) {
+        *self = *self - rhs;
+    }
+}
+
+impl Mul<f32> for Vec2 {
+    type Output = Self;
+    fn mul(self, rhs: f32) -> Self::Output {
+        Self::new(self.x * rhs, self.y * rhs)
+    }
+}
+
+impl Div<f32> for Vec2 {
+    type Output = Self;
+    fn div(self, rhs: f32) -> Self::Output {
+        Self::new(self.x / rhs, self.y / rhs)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub enum Shape {
+    Circle { radius: f32 },
+    Box { half_extents: Vec2 },
+    Polygon { vertices: Vec<Vec2> },
+}
+
+impl Shape {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Circle { .. } => "Circle",
+            Self::Box { .. } => "Box",
+            Self::Polygon { .. } => "Polygon",
+        }
+    }
+
+    pub fn area(&self) -> f32 {
+        match self {
+            Self::Circle { radius } => PI * radius * radius,
+            Self::Box { half_extents } => 4.0 * half_extents.x * half_extents.y,
+            Self::Polygon { vertices } => signed_area(vertices).abs(),
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::Circle { radius } if radius.is_finite() && *radius >= 0.02 => Ok(()),
+            Self::Circle { .. } => Err("Circle radius must be at least 0.02 m".into()),
+            Self::Box { half_extents }
+                if half_extents.is_finite() && half_extents.x >= 0.01 && half_extents.y >= 0.01 =>
+            {
+                Ok(())
+            }
+            Self::Box { .. } => Err("Box sides must be at least 0.02 m".into()),
+            Self::Polygon { vertices } => validate_polygon(vertices),
+        }
+    }
+
+    pub fn contains(&self, point: Vec2) -> bool {
+        match self {
+            Self::Circle { radius } => point.length_squared() <= radius * radius,
+            Self::Box { half_extents } => {
+                point.x.abs() <= half_extents.x && point.y.abs() <= half_extents.y
+            }
+            Self::Polygon { vertices } => {
+                let winding = signed_area(vertices).signum();
+                vertices.iter().enumerate().all(|(index, vertex)| {
+                    let next = vertices[(index + 1) % vertices.len()];
+                    (next - *vertex).cross(point - *vertex) * winding >= 0.0
+                })
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum BodyType {
+    Dynamic,
+    Static,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Body {
+    pub id: ObjectId,
+    pub name: String,
+    pub shape: Shape,
+    pub body_type: BodyType,
+    pub position: Vec2,
+    pub rotation: f32,
+    pub linear_velocity: Vec2,
+    pub angular_velocity: f32,
+    pub density: f32,
+    pub friction: f32,
+    pub restitution: f32,
+    pub color: [u8; 4],
+    pub ccd: bool,
+}
+
+impl Body {
+    pub fn new(id: ObjectId, shape: Shape, position: Vec2) -> Self {
+        Self {
+            id,
+            name: format!("{} {id}", shape.label()),
+            shape,
+            body_type: BodyType::Dynamic,
+            position,
+            rotation: 0.0,
+            linear_velocity: Vec2::ZERO,
+            angular_velocity: 0.0,
+            density: 1.0,
+            friction: 0.5,
+            restitution: 0.1,
+            color: [83, 156, 214, 255],
+            ccd: false,
+        }
+    }
+
+    pub fn local_point(&self, world: Vec2) -> Vec2 {
+        (world - self.position).rotate(-self.rotation)
+    }
+
+    pub fn world_point(&self, local: Vec2) -> Vec2 {
+        self.position + local.rotate(self.rotation)
+    }
+
+    pub fn contains(&self, world: Vec2) -> bool {
+        self.shape.contains(self.local_point(world))
+    }
+
+    pub fn mass(&self) -> f32 {
+        if self.body_type == BodyType::Static {
+            0.0
+        } else {
+            self.shape.area() * self.density
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        self.shape.validate()?;
+        if !self.position.is_finite()
+            || !self.linear_velocity.is_finite()
+            || !self.rotation.is_finite()
+            || !self.angular_velocity.is_finite()
+        {
+            return Err(format!(
+                "{} has a non-finite transform or velocity",
+                self.name
+            ));
+        }
+        if !self.density.is_finite() || self.density <= 0.0 {
+            return Err(format!("{} must have positive density", self.name));
+        }
+        if !self.friction.is_finite()
+            || self.friction < 0.0
+            || !self.restitution.is_finite()
+            || !(0.0..=1.0).contains(&self.restitution)
+        {
+            return Err(format!("{} has invalid material values", self.name));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub enum JointKind {
+    Revolute {
+        motor_enabled: bool,
+        motor_speed: f32,
+        motor_torque: f32,
+    },
+    Spring {
+        rest_length: f32,
+        stiffness: f32,
+        damping: f32,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Joint {
+    pub id: ObjectId,
+    pub body_a: Option<ObjectId>,
+    pub body_b: Option<ObjectId>,
+    pub anchor_a: Vec2,
+    pub anchor_b: Vec2,
+    pub kind: JointKind,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Scene {
+    pub version: u32,
+    pub name: String,
+    pub gravity: Vec2,
+    #[serde(default = "default_kill_radius")]
+    pub kill_radius: Option<f32>,
+    pub bodies: Vec<Body>,
+    #[serde(default)]
+    pub joints: Vec<Joint>,
+}
+
+fn default_kill_radius() -> Option<f32> {
+    Some(100.0)
+}
+
+impl Default for Scene {
+    fn default() -> Self {
+        Self {
+            version: SCENE_VERSION,
+            name: "Untitled".into(),
+            gravity: Vec2::new(0.0, -9.81),
+            kill_radius: default_kill_radius(),
+            bodies: Vec::new(),
+            joints: Vec::new(),
+        }
+    }
+}
+
+impl Scene {
+    pub fn body(&self, id: ObjectId) -> Option<&Body> {
+        self.bodies.iter().find(|body| body.id == id)
+    }
+
+    pub fn body_mut(&mut self, id: ObjectId) -> Option<&mut Body> {
+        self.bodies.iter_mut().find(|body| body.id == id)
+    }
+
+    pub fn next_id(&self) -> ObjectId {
+        self.bodies
+            .iter()
+            .map(|body| body.id)
+            .chain(self.joints.iter().map(|joint| joint.id))
+            .max()
+            .unwrap_or(0)
+            + 1
+    }
+
+    pub fn hit_test(&self, world: Vec2) -> Option<ObjectId> {
+        self.bodies
+            .iter()
+            .rev()
+            .find(|body| body.contains(world))
+            .map(|body| body.id)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.version != SCENE_VERSION {
+            return Err(format!(
+                "Unsupported scene version {} (expected {SCENE_VERSION})",
+                self.version
+            ));
+        }
+        if !self.gravity.is_finite() {
+            return Err("Gravity must contain finite values".into());
+        }
+        if self
+            .kill_radius
+            .is_some_and(|radius| !radius.is_finite() || radius <= 0.0)
+        {
+            return Err("Kill radius must be positive and finite".into());
+        }
+        for (index, body) in self.bodies.iter().enumerate() {
+            body.validate()?;
+            if self.bodies[..index].iter().any(|other| other.id == body.id) {
+                return Err(format!("Duplicate object ID {}", body.id));
+            }
+        }
+        for (index, joint) in self.joints.iter().enumerate() {
+            if self.bodies.iter().any(|body| body.id == joint.id)
+                || self.joints[..index]
+                    .iter()
+                    .any(|other| other.id == joint.id)
+            {
+                return Err(format!("Duplicate object ID {}", joint.id));
+            }
+            if joint.body_a.is_none() && joint.body_b.is_none() {
+                return Err(format!("Joint {} is not attached to a body", joint.id));
+            }
+            if joint.body_a == joint.body_b {
+                return Err(format!("Joint {} needs two different endpoints", joint.id));
+            }
+            for id in [joint.body_a, joint.body_b].into_iter().flatten() {
+                if self.body(id).is_none() {
+                    return Err(format!("Joint {} references missing object {id}", joint.id));
+                }
+            }
+            if !joint.anchor_a.is_finite() || !joint.anchor_b.is_finite() {
+                return Err(format!("Joint {} has invalid anchors", joint.id));
+            }
+            match joint.kind {
+                JointKind::Revolute {
+                    motor_speed,
+                    motor_torque,
+                    ..
+                } if !motor_speed.is_finite()
+                    || !motor_torque.is_finite()
+                    || motor_torque < 0.0 =>
+                {
+                    return Err(format!("Joint {} has invalid motor values", joint.id));
+                }
+                JointKind::Spring {
+                    rest_length,
+                    stiffness,
+                    damping,
+                } if !rest_length.is_finite()
+                    || rest_length < 0.0
+                    || !stiffness.is_finite()
+                    || stiffness <= 0.0
+                    || !damping.is_finite()
+                    || damping < 0.0 =>
+                {
+                    return Err(format!("Joint {} has invalid spring values", joint.id));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn signed_area(vertices: &[Vec2]) -> f32 {
+    vertices
+        .iter()
+        .zip(vertices.iter().cycle().skip(1))
+        .take(vertices.len())
+        .map(|(a, b)| a.cross(*b))
+        .sum::<f32>()
+        * 0.5
+}
+
+pub fn validate_polygon(vertices: &[Vec2]) -> Result<(), String> {
+    if vertices.len() < 3 || vertices.len() > 64 {
+        return Err("A polygon needs between 3 and 64 vertices".into());
+    }
+    if vertices.iter().any(|point| !point.is_finite()) {
+        return Err("Polygon vertices must be finite".into());
+    }
+    if signed_area(vertices).abs() < 0.0004 {
+        return Err("Polygon area is too small".into());
+    }
+    let mut sign = 0.0_f32;
+    for index in 0..vertices.len() {
+        let a = vertices[index];
+        let b = vertices[(index + 1) % vertices.len()];
+        let c = vertices[(index + 2) % vertices.len()];
+        let cross = (b - a).cross(c - b);
+        if cross.abs() < 0.000001 {
+            return Err("Polygon has a straight or duplicate edge".into());
+        }
+        if sign == 0.0 {
+            sign = cross.signum();
+        } else if cross.signum() != sign {
+            return Err("Polygon must be convex and cannot self-intersect".into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn body_point_transform_round_trip() {
+        let mut body = Body::new(1, Shape::Circle { radius: 1.0 }, Vec2::new(3.0, 4.0));
+        body.rotation = 0.7;
+        let local = Vec2::new(0.4, -0.2);
+        let recovered = body.local_point(body.world_point(local));
+        assert!((recovered - local).length() < 0.00001);
+    }
+
+    #[test]
+    fn rejects_concave_polygon() {
+        let vertices = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(2.0, 0.0),
+            Vec2::new(0.5, 0.5),
+            Vec2::new(2.0, 2.0),
+            Vec2::new(0.0, 2.0),
+        ];
+        assert!(validate_polygon(&vertices).is_err());
+    }
+
+    #[test]
+    fn accepts_convex_polygon() {
+        let vertices = vec![
+            Vec2::new(-1.0, -1.0),
+            Vec2::new(1.0, -1.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(-1.0, 1.0),
+        ];
+        assert!(validate_polygon(&vertices).is_ok());
+    }
+
+    #[test]
+    fn kill_radius_is_validated_and_backward_compatible() {
+        let legacy: Scene = serde_json::from_str(
+            r#"{"version":1,"name":"Legacy","gravity":{"x":0.0,"y":-9.81},"bodies":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.kill_radius, Some(100.0));
+        legacy.validate().unwrap();
+
+        let invalid = Scene {
+            kill_radius: Some(0.0),
+            ..Scene::default()
+        };
+        assert!(invalid.validate().is_err());
+    }
+}

@@ -1,0 +1,263 @@
+use crate::model::{BodyType, JointKind, ObjectId, Scene};
+use eframe::egui::{ComboBox, DragValue, Grid, RichText, Ui};
+
+#[derive(Default)]
+pub struct InspectorResult {
+    pub changed: bool,
+    pub delete_joint: Option<ObjectId>,
+}
+
+pub fn show(
+    ui: &mut Ui,
+    scene: &mut Scene,
+    selected: Option<ObjectId>,
+    locked: bool,
+) -> InspectorResult {
+    let mut result = InspectorResult::default();
+    ui.heading("Inspector");
+    ui.separator();
+    if let Some(body) = selected.and_then(|id| scene.body_mut(id)) {
+        ui.label(RichText::new(body.shape.label()).strong());
+        ui.add_enabled_ui(!locked, |ui| {
+            Grid::new("body_properties").num_columns(2).show(ui, |ui| {
+                ui.label("Name");
+                result.changed |= ui.text_edit_singleline(&mut body.name).changed();
+                ui.end_row();
+                ui.label("Type");
+                ComboBox::from_id_salt("body_type")
+                    .selected_text(match body.body_type {
+                        BodyType::Dynamic => "Dynamic",
+                        BodyType::Static => "Static",
+                    })
+                    .show_ui(ui, |ui| {
+                        result.changed |= ui
+                            .selectable_value(&mut body.body_type, BodyType::Dynamic, "Dynamic")
+                            .changed();
+                        result.changed |= ui
+                            .selectable_value(&mut body.body_type, BodyType::Static, "Static")
+                            .changed();
+                    });
+                ui.end_row();
+                ui.label("Position X / Y");
+                ui.horizontal(|ui| {
+                    result.changed |= ui
+                        .add(
+                            DragValue::new(&mut body.position.x)
+                                .speed(0.05)
+                                .suffix(" m"),
+                        )
+                        .changed();
+                    result.changed |= ui
+                        .add(
+                            DragValue::new(&mut body.position.y)
+                                .speed(0.05)
+                                .suffix(" m"),
+                        )
+                        .changed();
+                });
+                ui.end_row();
+                ui.label("Rotation");
+                let mut degrees = body.rotation.to_degrees();
+                if ui
+                    .add(DragValue::new(&mut degrees).speed(1.0).suffix("°"))
+                    .changed()
+                {
+                    body.rotation = degrees.to_radians();
+                    result.changed = true;
+                }
+                ui.end_row();
+                ui.label("Velocity X / Y");
+                ui.horizontal(|ui| {
+                    result.changed |= ui
+                        .add(
+                            DragValue::new(&mut body.linear_velocity.x)
+                                .speed(0.1)
+                                .suffix(" m/s"),
+                        )
+                        .changed();
+                    result.changed |= ui
+                        .add(
+                            DragValue::new(&mut body.linear_velocity.y)
+                                .speed(0.1)
+                                .suffix(" m/s"),
+                        )
+                        .changed();
+                });
+                ui.end_row();
+                ui.label("Angular velocity");
+                result.changed |= ui
+                    .add(
+                        DragValue::new(&mut body.angular_velocity)
+                            .speed(0.1)
+                            .suffix(" rad/s"),
+                    )
+                    .changed();
+                ui.end_row();
+                ui.label("Density");
+                result.changed |= ui
+                    .add(
+                        DragValue::new(&mut body.density)
+                            .speed(0.05)
+                            .range(0.01..=100.0)
+                            .suffix(" kg/m²"),
+                    )
+                    .changed();
+                ui.end_row();
+                ui.label("Friction");
+                result.changed |= ui
+                    .add(
+                        DragValue::new(&mut body.friction)
+                            .speed(0.02)
+                            .range(0.0..=2.0),
+                    )
+                    .changed();
+                ui.end_row();
+                ui.label("Bounciness");
+                result.changed |= ui
+                    .add(
+                        DragValue::new(&mut body.restitution)
+                            .speed(0.02)
+                            .range(0.0..=1.0),
+                    )
+                    .changed();
+                ui.end_row();
+                ui.label("Color");
+                result.changed |= ui
+                    .color_edit_button_srgba_unmultiplied(&mut body.color)
+                    .changed();
+                ui.end_row();
+                ui.label("Fast-moving / CCD");
+                result.changed |= ui.checkbox(&mut body.ccd, "Prevent tunneling").changed();
+                ui.end_row();
+            });
+        });
+        ui.add_space(8.0);
+        ui.label(format!("Estimated mass: {:.2} kg", body.mass()));
+        ui.label(format!("Speed: {:.2} m/s", body.linear_velocity.length()));
+    } else {
+        ui.label("Scene");
+        ui.add_enabled_ui(!locked, |ui| {
+            result.changed |= ui.text_edit_singleline(&mut scene.name).changed();
+            Grid::new("environment").num_columns(2).show(ui, |ui| {
+                ui.label("Gravity X");
+                result.changed |= ui
+                    .add(
+                        DragValue::new(&mut scene.gravity.x)
+                            .speed(0.1)
+                            .suffix(" m/s²"),
+                    )
+                    .changed();
+                ui.end_row();
+                ui.label("Gravity Y");
+                result.changed |= ui
+                    .add(
+                        DragValue::new(&mut scene.gravity.y)
+                            .speed(0.1)
+                            .suffix(" m/s²"),
+                    )
+                    .changed();
+                ui.end_row();
+            });
+        });
+        ui.add_space(12.0);
+        ui.label("Select an object to edit its material and motion. Pause the simulation to make changes.");
+        ui.add_space(8.0);
+        ui.label(format!(
+            "{} bodies · {} joints",
+            scene.bodies.len(),
+            scene.joints.len()
+        ));
+    }
+
+    if let Some(id) = selected {
+        let attached: Vec<_> = scene
+            .joints
+            .iter()
+            .filter(|joint| joint.body_a == Some(id) || joint.body_b == Some(id))
+            .map(|joint| joint.id)
+            .collect();
+        if !attached.is_empty() {
+            ui.add_space(12.0);
+            ui.separator();
+            ui.label(RichText::new("Attached constraints").strong());
+        }
+        for joint_id in attached {
+            let Some(joint) = scene.joints.iter_mut().find(|joint| joint.id == joint_id) else {
+                continue;
+            };
+            ui.group(|ui| {
+                match &mut joint.kind {
+                    JointKind::Revolute {
+                        motor_enabled,
+                        motor_speed,
+                        motor_torque,
+                    } => {
+                        ui.label(format!("Axle #{joint_id}"));
+                        ui.add_enabled_ui(!locked, |ui| {
+                            result.changed |= ui.checkbox(motor_enabled, "Motor enabled").changed();
+                            if *motor_enabled {
+                                result.changed |= ui
+                                    .add(
+                                        DragValue::new(motor_speed)
+                                            .speed(0.1)
+                                            .prefix("Speed ")
+                                            .suffix(" rad/s"),
+                                    )
+                                    .changed();
+                                result.changed |= ui
+                                    .add(
+                                        DragValue::new(motor_torque)
+                                            .speed(0.5)
+                                            .range(0.0..=10000.0)
+                                            .prefix("Max torque "),
+                                    )
+                                    .changed();
+                            }
+                        });
+                    }
+                    JointKind::Spring {
+                        rest_length,
+                        stiffness,
+                        damping,
+                    } => {
+                        ui.label(format!("Spring #{joint_id}"));
+                        ui.add_enabled_ui(!locked, |ui| {
+                            result.changed |= ui
+                                .add(
+                                    DragValue::new(rest_length)
+                                        .speed(0.05)
+                                        .range(0.0..=1000.0)
+                                        .prefix("Rest length ")
+                                        .suffix(" m"),
+                                )
+                                .changed();
+                            result.changed |= ui
+                                .add(
+                                    DragValue::new(stiffness)
+                                        .speed(0.5)
+                                        .range(0.01..=100000.0)
+                                        .prefix("Stiffness "),
+                                )
+                                .changed();
+                            result.changed |= ui
+                                .add(
+                                    DragValue::new(damping)
+                                        .speed(0.05)
+                                        .range(0.0..=10000.0)
+                                        .prefix("Damping "),
+                                )
+                                .changed();
+                        });
+                    }
+                }
+                if ui
+                    .add_enabled(!locked, eframe::egui::Button::new("Remove constraint"))
+                    .clicked()
+                {
+                    result.delete_joint = Some(joint_id);
+                }
+            });
+        }
+    }
+    result
+}

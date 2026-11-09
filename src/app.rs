@@ -1,0 +1,1151 @@
+use crate::camera::Camera;
+use crate::commands::History;
+use crate::examples;
+use crate::model::{Body, BodyType, Joint, JointKind, ObjectId, Scene, Shape, Vec2, signed_area};
+use crate::physics::{MouseDrag, Physics, SimulationClock};
+use crate::renderer;
+use crate::scene_io;
+use crate::tools::{Endpoint, Tool, ToolState};
+use crate::ui::inspector;
+use eframe::egui::{
+    self, Align, Color32, ComboBox, Key, Layout, PointerButton, Pos2, Rect, RichText, Sense, Ui,
+    ViewportCommand,
+};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+struct DragState {
+    body: ObjectId,
+    offset: Vec2,
+    local_anchor: Vec2,
+    running: bool,
+}
+
+#[derive(Clone)]
+enum PendingAction {
+    New,
+    Open,
+    Replace(Scene),
+    Quit,
+}
+
+pub struct SandboxApp {
+    scene: Scene,
+    physics: Physics,
+    history: History,
+    camera: Camera,
+    tool: Tool,
+    tool_state: ToolState,
+    selected: Option<ObjectId>,
+    drag: Option<DragState>,
+    experiment: Option<Scene>,
+    running: bool,
+    speed: f32,
+    clock: SimulationClock,
+    current_file: Option<PathBuf>,
+    dirty: bool,
+    status: String,
+    show_grid: bool,
+    snap: bool,
+    show_inspector: bool,
+    inspector_width: f32,
+    font_size: f32,
+    font_size_draft: f32,
+    normal_window_size: [f32; 2],
+    window_maximized: bool,
+    show_help: bool,
+    pending: Option<PendingAction>,
+    last_frame: Instant,
+    last_recovery: Instant,
+    fps: f32,
+}
+
+impl SandboxApp {
+    pub fn new(context: &eframe::CreationContext<'_>) -> Self {
+        context.egui_ctx.set_visuals(egui::Visuals::dark());
+        let preferences = scene_io::load_preferences();
+        let font_size = preferences.font_size;
+        Self::apply_font_size(&context.egui_ctx, font_size);
+        let recovered = scene_io::load_recovery();
+        let scene = recovered.clone().unwrap_or_else(examples::starter);
+        let physics = Physics::new(&scene);
+        Self {
+            scene,
+            physics,
+            history: History::default(),
+            camera: Camera::default(),
+            tool: Tool::Select,
+            tool_state: ToolState::default(),
+            selected: None,
+            drag: None,
+            experiment: None,
+            running: false,
+            speed: 1.0,
+            clock: SimulationClock::default(),
+            current_file: None,
+            dirty: recovered.is_some(),
+            status: if recovered.is_some() {
+                "Recovered an unsaved scene. Save it to keep a named copy.".into()
+            } else {
+                "Draw something, then press Play. Choose a tool to see its hint.".into()
+            },
+            show_grid: true,
+            snap: false,
+            show_inspector: true,
+            inspector_width: preferences.inspector_width,
+            font_size,
+            font_size_draft: font_size,
+            normal_window_size: preferences.window_size,
+            window_maximized: preferences.maximized,
+            show_help: false,
+            pending: None,
+            last_frame: Instant::now(),
+            last_recovery: Instant::now(),
+            fps: 60.0,
+        }
+    }
+
+    fn apply_font_size(context: &egui::Context, size: f32) {
+        let defaults = egui::Style::default();
+        context.all_styles_mut(|style| {
+            for (name, font) in &mut style.text_styles {
+                if let Some(default) = defaults.text_styles.get(name) {
+                    font.size = default.size * size / 14.0;
+                }
+            }
+        });
+    }
+
+    fn save_preferences(&mut self) {
+        let preferences = scene_io::Preferences {
+            font_size: self.font_size,
+            inspector_width: self.inspector_width,
+            window_size: self.normal_window_size,
+            maximized: self.window_maximized,
+        };
+        if let Err(error) = scene_io::save_preferences(&preferences) {
+            self.status = error;
+        }
+    }
+
+    fn set_scene(&mut self, scene: Scene) {
+        self.scene = scene;
+        self.physics = Physics::new(&self.scene);
+        self.history.clear();
+        self.selected = None;
+        self.drag = None;
+        self.experiment = None;
+        self.running = false;
+        self.clock.reset();
+        self.tool_state.clear();
+        self.dirty = false;
+        self.current_file = None;
+        self.camera = Camera::default();
+    }
+
+    fn request_action(&mut self, action: PendingAction) {
+        if self.dirty {
+            self.pending = Some(action);
+        } else {
+            self.perform_action(action);
+        }
+    }
+
+    fn perform_action(&mut self, action: PendingAction) {
+        match action {
+            PendingAction::New => self.set_scene(Scene::default()),
+            PendingAction::Open => self.open_dialog(),
+            PendingAction::Replace(scene) => self.set_scene(scene),
+            PendingAction::Quit => std::process::exit(0),
+        }
+    }
+
+    fn open_dialog(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Physics Sandbox scene", &["json", "psandbox"])
+            .pick_file()
+        {
+            match scene_io::load(&path) {
+                Ok(scene) => {
+                    self.set_scene(scene);
+                    self.current_file = Some(path);
+                    self.status = "Scene opened".into();
+                    scene_io::clear_recovery();
+                }
+                Err(error) => self.status = error,
+            }
+        }
+    }
+
+    fn save(&mut self, ask_for_path: bool) -> bool {
+        let path = if ask_for_path || self.current_file.is_none() {
+            rfd::FileDialog::new()
+                .add_filter("Physics Sandbox scene", &["json", "psandbox"])
+                .set_file_name("scene.json")
+                .save_file()
+        } else {
+            self.current_file.clone()
+        };
+        let Some(path) = path else {
+            return false;
+        };
+        let scene = if self.running {
+            self.experiment.as_ref().unwrap_or(&self.scene)
+        } else {
+            &self.scene
+        };
+        match scene_io::save(scene, &path) {
+            Ok(()) => {
+                self.current_file = Some(path);
+                self.dirty = false;
+                self.status = "Scene saved".into();
+                scene_io::clear_recovery();
+                true
+            }
+            Err(error) => {
+                self.status = error;
+                false
+            }
+        }
+    }
+
+    fn play_pause(&mut self) {
+        if self.running {
+            self.running = false;
+            self.drag = None;
+            self.physics.sync_scene(&mut self.scene, 1.0);
+        } else {
+            self.history.record(&self.scene);
+            if self.experiment.is_none() {
+                self.experiment = Some(self.scene.clone());
+                self.physics.rebuild(&self.scene);
+                self.clock.reset();
+                self.tool_state.clear();
+                self.drag = None;
+            }
+            self.running = true;
+        }
+    }
+
+    fn reset(&mut self) {
+        if let Some(scene) = self.experiment.clone()
+            && self.scene != scene
+        {
+            self.history.record(&self.scene);
+            self.scene = scene;
+            self.physics.rebuild(&self.scene);
+        }
+        self.running = false;
+        self.drag = None;
+        self.tool_state.clear();
+        self.clock.reset();
+        self.status = "Returned to the original experiment setup".into();
+    }
+
+    fn single_step(&mut self) {
+        self.history.record(&self.scene);
+        if self.experiment.is_none() {
+            self.experiment = Some(self.scene.clone());
+            self.physics.rebuild(&self.scene);
+            self.clock.reset();
+        }
+        self.running = false;
+        self.drag = None;
+        let removed = self.physics.step(&mut self.scene, None);
+        self.physics.sync_scene(&mut self.scene, 1.0);
+        self.clock.stepped();
+        self.finish_culling(removed);
+    }
+
+    fn finish_culling(&mut self, removed: usize) {
+        if removed > 0 {
+            self.status = format!("Removed {removed} object(s) beyond the kill radius");
+        }
+        if self
+            .selected
+            .is_some_and(|id| self.scene.body(id).is_none())
+        {
+            self.selected = None;
+        }
+        if self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| self.scene.body(drag.body).is_none())
+        {
+            self.drag = None;
+        }
+    }
+
+    fn record_edit(&mut self) {
+        self.history.record(&self.scene);
+        self.dirty = true;
+    }
+
+    fn rebuild_after_edit(&mut self) {
+        self.physics.rebuild(&self.scene);
+    }
+
+    fn undo(&mut self) {
+        if self.running {
+            self.status = "Pause the experiment before editing".into();
+            return;
+        }
+        if let Some(scene) = self.history.undo(&self.scene) {
+            self.scene = scene;
+            self.selected = None;
+            self.tool_state.clear();
+            self.rebuild_after_edit();
+            self.dirty = true;
+        }
+    }
+
+    fn redo(&mut self) {
+        if self.running {
+            self.status = "Pause the experiment before editing".into();
+            return;
+        }
+        if let Some(scene) = self.history.redo(&self.scene) {
+            self.scene = scene;
+            self.selected = None;
+            self.tool_state.clear();
+            self.rebuild_after_edit();
+            self.dirty = true;
+        }
+    }
+
+    fn delete_selected(&mut self) {
+        if self.running {
+            return;
+        }
+        let Some(id) = self.selected else {
+            return;
+        };
+        self.record_edit();
+        self.scene.bodies.retain(|body| body.id != id);
+        self.scene
+            .joints
+            .retain(|joint| joint.body_a != Some(id) && joint.body_b != Some(id));
+        self.selected = None;
+        self.rebuild_after_edit();
+    }
+
+    fn duplicate_selected(&mut self) {
+        if self.running {
+            return;
+        }
+        let Some(mut body) = self.selected.and_then(|id| self.scene.body(id)).cloned() else {
+            return;
+        };
+        self.record_edit();
+        body.id = self.scene.next_id();
+        body.name = format!("{} copy", body.name);
+        body.position += Vec2::new(0.5, 0.5);
+        self.selected = Some(body.id);
+        self.scene.bodies.push(body);
+        self.rebuild_after_edit();
+    }
+
+    fn editing_blocked(&mut self) -> bool {
+        if self.running {
+            self.status = "Pause the experiment before making structural edits".into();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn snap(&self, point: Vec2) -> Vec2 {
+        if self.snap {
+            Vec2::new((point.x * 4.0).round() / 4.0, (point.y * 4.0).round() / 4.0)
+        } else {
+            point
+        }
+    }
+
+    fn finish_polygon(&mut self) {
+        if self.tool_state.polygon.len() < 3 {
+            self.status = "Add at least three vertices before finishing the polygon".into();
+            return;
+        }
+        let mut points = self.tool_state.polygon.clone();
+        let center = points
+            .iter()
+            .copied()
+            .fold(Vec2::ZERO, |sum, point| sum + point)
+            / points.len() as f32;
+        let mut vertices: Vec<_> = points.drain(..).map(|point| point - center).collect();
+        if signed_area(&vertices) < 0.0 {
+            vertices.reverse();
+        }
+        let shape = Shape::Polygon { vertices };
+        if let Err(error) = shape.validate() {
+            self.status = error;
+            return;
+        }
+        self.record_edit();
+        let id = self.scene.next_id();
+        self.scene.bodies.push(Body::new(id, shape, center));
+        self.selected = Some(id);
+        self.tool_state.clear();
+        self.rebuild_after_edit();
+        self.status = "Polygon created".into();
+    }
+
+    fn finish_drag_shape(&mut self, start: Vec2, end: Vec2, square: bool) {
+        let id = self.scene.next_id();
+        let (shape, position, rotation, body_type) = match self.tool {
+            Tool::Box => {
+                let mut delta = end - start;
+                if square {
+                    let size = delta.x.abs().max(delta.y.abs());
+                    delta.x = size * if delta.x < 0.0 { -1.0 } else { 1.0 };
+                    delta.y = size * if delta.y < 0.0 { -1.0 } else { 1.0 };
+                }
+                let half = Vec2::new(delta.x.abs().max(0.1) / 2.0, delta.y.abs().max(0.1) / 2.0);
+                (
+                    Shape::Box { half_extents: half },
+                    start + delta * 0.5,
+                    0.0,
+                    BodyType::Dynamic,
+                )
+            }
+            Tool::Circle => (
+                Shape::Circle {
+                    radius: start.distance(end).max(0.1),
+                },
+                start,
+                0.0,
+                BodyType::Dynamic,
+            ),
+            Tool::Plane => {
+                let delta = end - start;
+                if delta.length() < 0.1 {
+                    self.status = "Drag farther to create a ground segment".into();
+                    return;
+                }
+                (
+                    Shape::Box {
+                        half_extents: Vec2::new(delta.length() / 2.0, 0.08),
+                    },
+                    start + delta * 0.5,
+                    delta.y.atan2(delta.x),
+                    BodyType::Static,
+                )
+            }
+            _ => return,
+        };
+        self.record_edit();
+        let mut body = Body::new(id, shape, position);
+        body.rotation = rotation;
+        body.body_type = body_type;
+        if body_type == BodyType::Static {
+            body.color = [75, 84, 94, 255];
+            body.friction = 0.8;
+            body.name = format!("Ground {id}");
+        }
+        self.scene.bodies.push(body);
+        self.selected = Some(id);
+        self.rebuild_after_edit();
+        self.tool_state.clear();
+    }
+
+    fn finish_joint(&mut self, second: Endpoint) {
+        let Some(first) = self.tool_state.joint_first.take() else {
+            return;
+        };
+        if first.body.is_none() && second.body.is_none() {
+            self.status = "Attach the constraint to at least one body".into();
+            return;
+        }
+        if first.body == second.body && first.body.is_some() {
+            self.status = "Choose two different bodies, or one body and empty space".into();
+            return;
+        }
+        let local = |endpoint: Endpoint| {
+            endpoint
+                .body
+                .and_then(|id| self.scene.body(id))
+                .map_or(endpoint.world, |body| body.local_point(endpoint.world))
+        };
+        let anchor_a = local(first);
+        let anchor_b = local(second);
+        let kind = match self.tool {
+            Tool::Axle => JointKind::Revolute {
+                motor_enabled: false,
+                motor_speed: 2.0,
+                motor_torque: 10.0,
+            },
+            Tool::Spring => JointKind::Spring {
+                rest_length: first.world.distance(second.world),
+                stiffness: 20.0,
+                damping: 1.0,
+            },
+            _ => return,
+        };
+        self.record_edit();
+        self.scene.joints.push(Joint {
+            id: self.scene.next_id(),
+            body_a: first.body,
+            body_b: second.body,
+            anchor_a,
+            anchor_b,
+            kind,
+        });
+        self.selected = first.body.or(second.body);
+        self.tool_state.clear();
+        self.rebuild_after_edit();
+        self.status = "Constraint created; select an attached body to tune or remove it".into();
+    }
+
+    fn handle_keyboard(&mut self, context: &egui::Context) {
+        let input = context.input(|input| {
+            (
+                input.key_pressed(Key::Space),
+                input.key_pressed(Key::Escape),
+                input.key_pressed(Key::Enter),
+                input.key_pressed(Key::Delete),
+                input.key_pressed(Key::V),
+                input.key_pressed(Key::B),
+                input.key_pressed(Key::C),
+                input.key_pressed(Key::P),
+                input.key_pressed(Key::G),
+                input.key_pressed(Key::A),
+                input.key_pressed(Key::S),
+                input.modifiers.command,
+                input.key_pressed(Key::Z),
+                input.key_pressed(Key::Y),
+                input.key_pressed(Key::D),
+                input.key_pressed(Key::O),
+                input.key_pressed(Key::N),
+            )
+        });
+        if context.egui_wants_keyboard_input() {
+            return;
+        }
+        if input.0 {
+            self.play_pause();
+        }
+        if input.1 {
+            self.tool_state.clear();
+            self.drag = None;
+            self.selected = None;
+        }
+        if input.2 && self.tool == Tool::Polygon {
+            self.finish_polygon();
+        }
+        if input.3 {
+            self.delete_selected();
+        }
+        let tool = if input.4 {
+            Some(Tool::Select)
+        } else if input.5 {
+            Some(Tool::Box)
+        } else if input.6 {
+            Some(Tool::Circle)
+        } else if input.7 {
+            Some(Tool::Polygon)
+        } else if input.8 {
+            Some(Tool::Plane)
+        } else if input.9 {
+            Some(Tool::Axle)
+        } else if input.10 && !input.11 {
+            Some(Tool::Spring)
+        } else {
+            None
+        };
+        if let Some(tool) = tool {
+            self.tool = tool;
+            self.tool_state.clear();
+        }
+        if input.11 && input.12 {
+            if context.input(|input| input.modifiers.shift) {
+                self.redo();
+            } else {
+                self.undo();
+            }
+        }
+        if input.11 && input.13 {
+            self.redo();
+        }
+        if input.11 && input.14 {
+            self.duplicate_selected();
+        }
+        if input.11 && input.10 {
+            self.save(false);
+        }
+        if input.11 && input.15 {
+            self.request_action(PendingAction::Open);
+        }
+        if input.11 && input.16 {
+            self.request_action(PendingAction::New);
+        }
+    }
+
+    fn show_menu_and_tools(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.menu_button("File", |ui| {
+                if ui.button("New    Ctrl+N").clicked() {
+                    self.request_action(PendingAction::New);
+                    ui.close();
+                }
+                if ui.button("Open…    Ctrl+O").clicked() {
+                    self.request_action(PendingAction::Open);
+                    ui.close();
+                }
+                if ui.button("Save    Ctrl+S").clicked() {
+                    self.save(false);
+                    ui.close();
+                }
+                if ui.button("Save As…").clicked() {
+                    self.save(true);
+                    ui.close();
+                }
+            });
+            ui.menu_button("Examples", |ui| {
+                for (name, scene) in [
+                    ("Playground", examples::starter()),
+                    ("Box stack", examples::stack()),
+                    ("Pendulum", examples::pendulum()),
+                    ("Motorized wheel", examples::motorized_wheel()),
+                    ("Spring", examples::spring()),
+                    ("Stress test — 500 bodies", examples::stress()),
+                ] {
+                    if ui.button(name).clicked() {
+                        self.request_action(PendingAction::Replace(scene));
+                        ui.close();
+                    }
+                }
+            });
+            ui.menu_button("Settings", |ui| {
+                ui.checkbox(&mut self.show_inspector, "Show inspector");
+                ui.horizontal(|ui| {
+                    ui.label("Font size");
+                    ui.add(egui::Slider::new(&mut self.font_size_draft, 12.0..=24.0).suffix(" px"));
+                });
+                ui.separator();
+                let previous = self.scene.clone();
+                let mut scene_changed = false;
+                ui.add_enabled_ui(!self.running, |ui| {
+                    let mut enabled = self.scene.kill_radius.is_some();
+                    if ui.checkbox(&mut enabled, "Remove distant bodies").changed() {
+                        self.scene.kill_radius = enabled.then_some(100.0);
+                        scene_changed = true;
+                    }
+                    if let Some(radius) = &mut self.scene.kill_radius {
+                        ui.horizontal(|ui| {
+                            ui.label("Kill radius");
+                            scene_changed |= ui
+                                .add(
+                                    egui::DragValue::new(radius)
+                                        .speed(1.0)
+                                        .range(1.0..=100000.0)
+                                        .suffix(" m"),
+                                )
+                                .changed();
+                        });
+                        ui.label("Body centers beyond this distance are removed.");
+                    }
+                });
+                if scene_changed {
+                    self.history.record(&previous);
+                    self.dirty = true;
+                    self.rebuild_after_edit();
+                }
+            });
+            if ui.button("Undo").on_hover_text("Ctrl+Z").clicked() {
+                self.undo();
+            }
+            if ui.button("Redo").on_hover_text("Ctrl+Shift+Z").clicked() {
+                self.redo();
+            }
+            ui.separator();
+            ui.checkbox(&mut self.snap, "Snap");
+            ui.checkbox(&mut self.show_grid, "Grid");
+            if ui.button("Reset camera").clicked() {
+                self.camera = Camera::default();
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Help / shortcuts").clicked() {
+                    self.show_help = true;
+                }
+            });
+        });
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            for tool in Tool::ALL {
+                let text = format!("{}  {}", tool.label(), tool.shortcut());
+                if ui
+                    .selectable_label(self.tool == tool, text)
+                    .on_hover_text(tool.hint())
+                    .clicked()
+                {
+                    self.tool = tool;
+                    self.tool_state.clear();
+                    self.drag = None;
+                }
+            }
+        });
+    }
+
+    fn show_inspector(&mut self, ui: &mut Ui) {
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let previous = self.scene.clone();
+            let locked = self.running;
+            let result = inspector::show(ui, &mut self.scene, self.selected, locked);
+            if result.changed || result.delete_joint.is_some() {
+                self.history.record(&previous);
+                self.dirty = true;
+                if let Some(id) = result.delete_joint {
+                    self.scene.joints.retain(|joint| joint.id != id);
+                }
+                self.rebuild_after_edit();
+            }
+        });
+    }
+
+    fn show_simulation_controls(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let label = if self.running { "Pause" } else { "Play" };
+            if ui
+                .button(RichText::new(label).strong())
+                .on_hover_text("Space")
+                .clicked()
+            {
+                self.play_pause();
+            }
+            if ui.button("Step").clicked() {
+                self.single_step();
+            }
+            if ui
+                .button("Reset")
+                .on_hover_text("Return to the original pre-simulation setup")
+                .clicked()
+            {
+                self.reset();
+            }
+            ui.separator();
+            ui.label("Speed");
+            ComboBox::from_id_salt("speed")
+                .selected_text(format!("{}×", self.speed))
+                .show_ui(ui, |ui| {
+                    for speed in [0.25, 0.5, 1.0, 2.0, 4.0] {
+                        ui.selectable_value(&mut self.speed, speed, format!("{speed}×"));
+                    }
+                });
+            ui.separator();
+            ui.label(format!("{:.2} s", self.clock.simulation_time));
+            ui.label(format!("{} bodies", self.scene.bodies.len()));
+            ui.label(format!("{:.0} FPS", self.fps));
+            if self.dirty {
+                ui.label(RichText::new("Unsaved").color(Color32::from_rgb(240, 190, 80)));
+            }
+        });
+        ui.label(&self.status);
+    }
+
+    fn show_canvas(&mut self, ui: &mut Ui) {
+        let viewport = ui.available_rect_before_wrap();
+        let response = ui.allocate_rect(viewport, Sense::click_and_drag());
+        let painter = ui.painter_at(viewport);
+        painter.rect_filled(viewport, 0.0, Color32::from_rgb(28, 32, 38));
+        renderer::draw_scene(
+            &painter,
+            viewport,
+            self.camera,
+            &self.scene,
+            self.selected,
+            self.show_grid,
+        );
+        renderer::draw_tool_preview(&painter, viewport, self.camera, self.tool, &self.tool_state);
+        painter.text(
+            Pos2::new(viewport.left() + 12.0, viewport.bottom() - 10.0),
+            egui::Align2::LEFT_BOTTOM,
+            "Pan: right drag  ·  Zoom: mouse wheel",
+            egui::FontId::proportional(self.font_size * 0.75),
+            Color32::from_rgb(135, 145, 156),
+        );
+        self.handle_canvas(ui, viewport, &response);
+    }
+
+    fn handle_canvas(&mut self, ui: &mut Ui, viewport: Rect, response: &egui::Response) {
+        let pointer = response
+            .interact_pointer_pos()
+            .or_else(|| ui.ctx().pointer_hover_pos());
+        if response.hovered() {
+            let scroll = ui.ctx().input(|input| input.smooth_scroll_delta.y);
+            if scroll.abs() > 0.0
+                && let Some(pointer) = pointer.filter(|point| viewport.contains(*point))
+            {
+                self.camera
+                    .zoom_at(viewport, pointer, (scroll * 0.0015).exp());
+            }
+        }
+        let panning = response.dragged_by(PointerButton::Secondary);
+        if panning {
+            let delta = ui.ctx().input(|input| input.pointer.delta());
+            self.camera.pan_pixels(delta);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            return;
+        }
+        let Some(pointer) = pointer.filter(|point| viewport.contains(*point)) else {
+            return;
+        };
+        let world = self.camera.screen_to_world(viewport, pointer);
+        let snapped = self.snap(world);
+        if matches!(self.tool, Tool::Polygon | Tool::Axle | Tool::Spring) {
+            self.tool_state.current = Some(snapped);
+        }
+
+        match self.tool {
+            Tool::Box | Tool::Circle | Tool::Plane => {
+                if response.drag_started_by(PointerButton::Primary) && !self.editing_blocked() {
+                    self.tool_state.start = Some(snapped);
+                    self.tool_state.current = Some(snapped);
+                }
+                if response.dragged_by(PointerButton::Primary) && self.tool_state.start.is_some() {
+                    self.tool_state.current = Some(snapped);
+                }
+                if response.drag_stopped_by(PointerButton::Primary)
+                    && let Some(start) = self.tool_state.start
+                {
+                    let square = ui.ctx().input(|input| input.modifiers.shift);
+                    self.finish_drag_shape(start, snapped, square);
+                }
+            }
+            Tool::Select => {
+                if response.drag_started_by(PointerButton::Primary) {
+                    if let Some(id) = self.scene.hit_test(world) {
+                        self.selected = Some(id);
+                        let (position, local_anchor) = {
+                            let body = self.scene.body(id).unwrap();
+                            (body.position, body.local_point(world))
+                        };
+                        let running = self.running;
+                        if !running {
+                            self.record_edit();
+                        }
+                        self.tool_state.current = Some(world);
+                        self.drag = Some(DragState {
+                            body: id,
+                            offset: position - world,
+                            local_anchor,
+                            running,
+                        });
+                    } else {
+                        self.selected = None;
+                    }
+                }
+                if response.dragged_by(PointerButton::Primary) {
+                    let drag_data = self
+                        .drag
+                        .as_ref()
+                        .map(|drag| (drag.body, drag.offset, drag.running));
+                    if let Some((id, offset, running)) = drag_data {
+                        if running {
+                            self.tool_state.current = Some(world);
+                        } else {
+                            let position = self.snap(world + offset);
+                            if let Some(body) = self.scene.body_mut(id) {
+                                body.position = position;
+                            }
+                        }
+                    }
+                }
+                if response.drag_stopped_by(PointerButton::Primary) {
+                    if self.drag.as_ref().is_some_and(|drag| !drag.running) {
+                        self.rebuild_after_edit();
+                    }
+                    self.drag = None;
+                }
+                if response.clicked() {
+                    self.selected = self.scene.hit_test(world);
+                }
+            }
+            Tool::Delete => {
+                if response.clicked()
+                    && !self.editing_blocked()
+                    && let Some(id) = self.scene.hit_test(world)
+                {
+                    self.selected = Some(id);
+                    self.delete_selected();
+                }
+            }
+            Tool::Polygon => {
+                if response.double_clicked() {
+                    self.finish_polygon();
+                } else if response.clicked() && !self.editing_blocked() {
+                    self.tool_state.polygon.push(snapped);
+                }
+            }
+            Tool::Axle | Tool::Spring => {
+                if response.clicked() && !self.editing_blocked() {
+                    let endpoint = Endpoint {
+                        body: self.scene.hit_test(world),
+                        world,
+                    };
+                    if self.tool_state.joint_first.is_none() {
+                        self.tool_state.joint_first = Some(endpoint);
+                        self.status = "Now click the second body or an empty-space anchor".into();
+                    } else {
+                        self.finish_joint(endpoint);
+                    }
+                }
+            }
+        }
+    }
+
+    fn show_help(&mut self, context: &egui::Context) {
+        let mut open = self.show_help;
+        egui::Window::new("Quick start & shortcuts")
+            .open(&mut open)
+            .default_width(470.0)
+            .show(context, |ui| {
+                ui.heading("Make your first experiment");
+                ui.label("1. Choose Box, Circle, Polygon, or Ground and draw on the canvas.");
+                ui.label("2. Press Play or Space. Drag a moving body to apply a spring-like force.");
+                ui.label("3. Pause to edit the current setup; Play resumes from your changes.");
+                ui.label("4. Undo and redo move through edits and paused simulation states.");
+                ui.label("5. Reset always returns to the original pre-simulation setup.");
+                ui.separator();
+                egui::Grid::new("shortcuts").num_columns(2).show(ui, |ui| {
+                    for (key, action) in [
+                        ("V / B / C / P / G / A / S", "Select / Box / Circle / Polygon / Ground / Axle / Spring"),
+                        ("Space", "Play or pause"),
+                        ("Delete", "Delete selected body"),
+                        ("Ctrl+D", "Duplicate selected body"),
+                        ("Ctrl+Z / Ctrl+Shift+Z", "Undo / redo edits and paused states"),
+                        ("Ctrl+N / Ctrl+O / Ctrl+S", "New / open / save"),
+                        ("Mouse wheel", "Zoom at pointer"),
+                        ("Right mouse drag", "Pan"),
+                        ("Escape / Enter", "Cancel / finish polygon"),
+                    ] {
+                        ui.label(RichText::new(key).monospace());
+                        ui.label(action);
+                        ui.end_row();
+                    }
+                });
+                ui.separator();
+                ui.label("World units are meters, kilograms, and seconds. Enable CCD on small, fast bodies to reduce tunneling.");
+            });
+        self.show_help = open;
+    }
+
+    fn show_unsaved(&mut self, context: &egui::Context) {
+        if self.pending.is_none() {
+            return;
+        }
+        egui::Window::new("Unsaved changes")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(context, |ui| {
+                ui.label("Save the current scene before continuing?");
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Save").clicked()
+                        && self.save(false)
+                        && let Some(action) = self.pending.take()
+                    {
+                        self.perform_action(action);
+                    }
+                    if ui.button("Discard").clicked()
+                        && let Some(action) = self.pending.take()
+                    {
+                        self.perform_action(action);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.pending = None;
+                    }
+                });
+            });
+    }
+}
+
+impl eframe::App for SandboxApp {
+    fn logic(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
+        let now = Instant::now();
+        let frame_time = now.duration_since(self.last_frame).as_secs_f32();
+        self.last_frame = now;
+        if frame_time > 0.0 {
+            self.fps += (1.0 / frame_time - self.fps) * 0.05;
+        }
+        if self.running {
+            let scene = &mut self.scene;
+            let physics = &mut self.physics;
+            let drag = self.drag.as_ref().map(|drag| MouseDrag {
+                body: drag.body,
+                local_anchor: drag.local_anchor,
+                target: self.tool_state.current.unwrap_or_else(|| {
+                    scene
+                        .body(drag.body)
+                        .map_or(Vec2::ZERO, |body| body.position)
+                }),
+            });
+            let mut removed = 0;
+            self.clock.advance(frame_time, self.speed, || {
+                removed += physics.step(scene, drag);
+            });
+            self.physics
+                .sync_scene(&mut self.scene, self.clock.interpolation());
+            self.finish_culling(removed);
+            context.request_repaint_after(Duration::from_millis(8));
+        }
+        self.handle_keyboard(context);
+        if let Some(maximized) = context.input(|input| input.viewport().maximized) {
+            self.window_maximized = maximized;
+        }
+        if !self.window_maximized {
+            let size = context.content_rect().size();
+            if size.x >= 900.0 && size.y >= 600.0 {
+                self.normal_window_size = size.into();
+            }
+        }
+        if self.dirty && self.last_recovery.elapsed() >= Duration::from_secs(5) {
+            let scene = if self.running {
+                self.experiment.as_ref().unwrap_or(&self.scene)
+            } else {
+                &self.scene
+            };
+            if let Err(error) = scene_io::save_recovery(scene) {
+                self.status = error;
+            }
+            self.last_recovery = Instant::now();
+        }
+        if context.input(|input| input.viewport().close_requested()) {
+            self.save_preferences();
+            if self.dirty {
+                context.send_viewport_cmd(ViewportCommand::CancelClose);
+                self.pending = Some(PendingAction::Quit);
+            } else {
+                scene_io::clear_recovery();
+            }
+        }
+        let title = format!(
+            "{}{} — Physics Sandbox",
+            self.scene.name,
+            if self.dirty { " *" } else { "" }
+        );
+        context.send_viewport_cmd(ViewportCommand::Title(title));
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let context = ui.ctx().clone();
+        let bounds = ui.max_rect();
+        let top_height = 54.0 + self.font_size * 1.75;
+        let bottom_height = 36.0 + self.font_size * 1.375;
+        let rail_width = 28.0;
+        let divider_width = 6.0;
+        let available_width = (bounds.width() - rail_width - divider_width).max(0.0);
+        let max_inspector_width = available_width * 0.65;
+        let inspector_width = self
+            .inspector_width
+            .clamp(220.0_f32.min(max_inspector_width), max_inspector_width);
+        let top = Rect::from_min_max(
+            bounds.min,
+            Pos2::new(bounds.right(), bounds.top() + top_height),
+        );
+        let bottom = Rect::from_min_max(
+            Pos2::new(bounds.left(), bounds.bottom() - bottom_height),
+            bounds.max,
+        );
+        let rail = Rect::from_min_max(
+            Pos2::new(bounds.right() - rail_width, top.bottom()),
+            Pos2::new(bounds.right(), bottom.top()),
+        );
+        let inspector = Rect::from_min_max(
+            Pos2::new(rail.left() - inspector_width, top.bottom()),
+            Pos2::new(rail.left(), bottom.top()),
+        );
+        let divider = Rect::from_min_max(
+            Pos2::new(inspector.left() - divider_width, top.bottom()),
+            Pos2::new(inspector.left(), bottom.top()),
+        );
+        let canvas_right = if self.show_inspector {
+            divider.left()
+        } else {
+            rail.left()
+        };
+        let canvas = Rect::from_min_max(
+            Pos2::new(bounds.left(), top.bottom()),
+            Pos2::new(canvas_right, bottom.top()),
+        );
+        let panel_color = Color32::from_rgb(35, 40, 47);
+        ui.painter().rect_filled(top, 0.0, panel_color);
+        ui.painter().rect_filled(bottom, 0.0, panel_color);
+        ui.painter().rect_filled(rail, 0.0, panel_color);
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(top.shrink2(egui::vec2(8.0, 6.0)))
+                .id_salt("toolbar"),
+            |ui| self.show_menu_and_tools(ui),
+        );
+        if self.show_inspector {
+            ui.painter().rect_filled(inspector, 0.0, panel_color);
+            ui.painter().rect_filled(
+                Rect::from_center_size(divider.center(), egui::vec2(2.0, divider.height())),
+                0.0,
+                Color32::from_rgb(75, 84, 94),
+            );
+            let response = ui.allocate_rect(divider, Sense::drag());
+            if response.hovered() || response.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            if response.dragged() {
+                let delta = ui.ctx().input(|input| input.pointer.delta().x);
+                self.inspector_width = (self.inspector_width - delta)
+                    .clamp(220.0_f32.min(max_inspector_width), max_inspector_width);
+            }
+            if response.drag_stopped() {
+                self.save_preferences();
+            }
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(inspector.shrink2(egui::vec2(8.0, 6.0)))
+                    .id_salt("inspector"),
+                |ui| self.show_inspector(ui),
+            );
+        }
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(rail)
+                .id_salt("inspector_rail"),
+            |ui| {
+                let label = if self.show_inspector { "▶" } else { "◀" };
+                let tooltip = if self.show_inspector {
+                    "Hide inspector"
+                } else {
+                    "Show inspector"
+                };
+                let button = Rect::from_center_size(rail.center(), egui::vec2(24.0, 38.0));
+                if ui
+                    .put(button, egui::Button::new(label))
+                    .on_hover_text(tooltip)
+                    .clicked()
+                {
+                    self.show_inspector = !self.show_inspector;
+                }
+            },
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(bottom.shrink2(egui::vec2(8.0, 6.0)))
+                .id_salt("simulation"),
+            |ui| self.show_simulation_controls(ui),
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(canvas).id_salt("canvas"),
+            |ui| {
+                self.show_canvas(ui);
+            },
+        );
+        self.show_help(&context);
+        self.show_unsaved(&context);
+        if !context.input(|input| input.pointer.primary_down())
+            && self.font_size_draft != self.font_size
+        {
+            self.font_size = self.font_size_draft;
+            Self::apply_font_size(&context, self.font_size);
+            self.save_preferences();
+        }
+    }
+}

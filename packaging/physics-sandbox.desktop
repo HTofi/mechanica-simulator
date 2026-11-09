@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Physics Sandbox
+Comment=Create and explore interactive 2D physics scenes
+Exec=physics-sandbox
+Terminal=false
+Categories=Education;Science;Simulation;
+Keywords=physics;sandbox;simulation;education;
+StartupNotify=true

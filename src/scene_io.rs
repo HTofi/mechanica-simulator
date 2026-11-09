@@ -1,0 +1,207 @@
+use crate::model::Scene;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    pub font_size: f32,
+    pub inspector_width: f32,
+    pub window_size: [f32; 2],
+    pub maximized: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            font_size: 16.0,
+            inspector_width: 275.0,
+            window_size: [1280.0, 800.0],
+            maximized: false,
+        }
+    }
+}
+
+pub fn load(path: &Path) -> Result<Scene, String> {
+    let mut file =
+        File::open(path).map_err(|error| format!("Could not open {}: {error}", path.display()))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| format!("Could not inspect scene: {error}"))?;
+    if metadata.len() > 32 * 1024 * 1024 {
+        return Err("Scene files are limited to 32 MiB".into());
+    }
+    let mut contents = String::new();
+    file.read_to_string(&mut contents)
+        .map_err(|error| format!("Could not read scene: {error}"))?;
+    let scene: Scene = serde_json::from_str(&contents)
+        .map_err(|error| format!("Invalid scene format: {error}"))?;
+    scene.validate()?;
+    Ok(scene)
+}
+
+pub fn save(scene: &Scene, path: &Path) -> Result<(), String> {
+    scene.validate()?;
+    let json = serde_json::to_string_pretty(scene)
+        .map_err(|error| format!("Could not encode scene: {error}"))?;
+    atomic_write(path, json.as_bytes())
+}
+
+pub fn recovery_path() -> Option<PathBuf> {
+    if let Some(state) = std::env::var_os("XDG_STATE_HOME") {
+        return Some(PathBuf::from(state).join("physics-sandbox/recovery.json"));
+    }
+    std::env::var_os("HOME")
+        .map(|home| PathBuf::from(home).join(".local/state/physics-sandbox/recovery.json"))
+}
+
+pub fn save_recovery(scene: &Scene) -> Result<(), String> {
+    let path = recovery_path().ok_or("Could not determine the recovery directory")?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Could not create recovery directory: {error}"))?;
+    }
+    save(scene, &path)
+}
+
+pub fn load_recovery() -> Option<Scene> {
+    load(&recovery_path()?).ok()
+}
+
+pub fn clear_recovery() {
+    if let Some(path) = recovery_path() {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn preferences_path() -> Option<PathBuf> {
+    if let Some(state) = std::env::var_os("XDG_STATE_HOME") {
+        return Some(PathBuf::from(state).join("physics-sandbox/preferences.json"));
+    }
+    std::env::var_os("HOME")
+        .map(|home| PathBuf::from(home).join(".local/state/physics-sandbox/preferences.json"))
+}
+
+fn load_preferences_from(path: &Path) -> Option<Preferences> {
+    let contents = fs::read_to_string(path).ok()?;
+    let preferences: Preferences = serde_json::from_str(&contents).ok()?;
+    (preferences.font_size.is_finite()
+        && (12.0..=24.0).contains(&preferences.font_size)
+        && preferences.inspector_width.is_finite()
+        && (220.0..=10000.0).contains(&preferences.inspector_width)
+        && (900.0..=16384.0).contains(&preferences.window_size[0])
+        && (600.0..=16384.0).contains(&preferences.window_size[1]))
+    .then_some(preferences)
+}
+
+pub fn load_preferences() -> Preferences {
+    preferences_path()
+        .and_then(|path| load_preferences_from(&path))
+        .unwrap_or_default()
+}
+
+fn save_preferences_to(path: &Path, preferences: &Preferences) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(preferences)
+        .map_err(|error| format!("Could not encode preferences: {error}"))?;
+    atomic_write(path, json.as_bytes())
+}
+
+pub fn save_preferences(preferences: &Preferences) -> Result<(), String> {
+    let path = preferences_path().ok_or("Could not determine the preferences directory")?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Could not create preferences directory: {error}"))?;
+    }
+    save_preferences_to(&path, preferences)
+}
+
+fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    if !parent.exists() {
+        return Err(format!("Directory {} does not exist", parent.display()));
+    }
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("Invalid scene file name")?;
+    let temporary = parent.join(format!(".{file_name}.{}.{}.tmp", std::process::id(), nonce));
+    let result = (|| {
+        let mut file = File::create_new(&temporary)
+            .map_err(|error| format!("Could not create temporary scene: {error}"))?;
+        file.write_all(bytes)
+            .map_err(|error| format!("Could not write scene: {error}"))?;
+        file.sync_all()
+            .map_err(|error| format!("Could not flush scene: {error}"))?;
+        fs::rename(&temporary, path)
+            .map_err(|error| format!("Could not replace {}: {error}", path.display()))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Body, Shape, Vec2};
+
+    #[test]
+    fn scene_round_trip() {
+        let mut scene = Scene::default();
+        scene.bodies.push(Body::new(
+            7,
+            Shape::Circle { radius: 1.0 },
+            Vec2::new(2.0, 3.0),
+        ));
+        let path = std::env::temp_dir().join(format!(
+            "physics-sandbox-test-{}-{}.json",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        save(&scene, &path).unwrap();
+        assert_eq!(load(&path).unwrap(), scene);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn preferences_round_trip() {
+        let path = std::env::temp_dir().join(format!(
+            "physics-sandbox-preferences-test-{}-{}.json",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let preferences = Preferences {
+            font_size: 20.0,
+            inspector_width: 420.0,
+            window_size: [1440.0, 900.0],
+            maximized: true,
+        };
+        save_preferences_to(&path, &preferences).unwrap();
+        assert_eq!(load_preferences_from(&path), Some(preferences));
+        fs::write(&path, r#"{"font_size":18.0}"#).unwrap();
+        assert_eq!(
+            load_preferences_from(&path),
+            Some(Preferences {
+                font_size: 18.0,
+                inspector_width: 275.0,
+                window_size: [1280.0, 800.0],
+                maximized: false,
+            })
+        );
+        fs::remove_file(path).unwrap();
+    }
+}

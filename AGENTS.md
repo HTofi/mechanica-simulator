@@ -1,0 +1,77 @@
+# Physics Sandbox — Development Handoff
+
+## Goal and scope
+
+Build an original, user-friendly, performant native 2D physics sandbox for Manjaro Linux, inspired by Algodoo's core rigid-body workflow. The first release includes shape creation/editing, play/pause/step/reset, direct dragging, materials, axles/motors, springs, undo/redo, examples, and versioned scene save/load.
+
+Deferred: fluids, optics/lasers, scripting, online sharing, mobile support, ropes/chains, cutting, tracers, and plotting.
+
+## Approved architecture
+
+- Stable Rust/Cargo; native `eframe`/`egui` UI; `rapier2d` physics; Serde JSON scene documents; `rfd` native file dialogs.
+- Wayland is the primary Linux backend and test target. Keep X11 only as a fallback; do not remove Wayland support or force X11.
+- Y-up world coordinates in meters/kilograms/seconds, isolated from screen coordinates by `camera.rs`.
+- Fixed 120 Hz physics with bounded catch-up and interpolated rendering. Rendering frame rate is independent of simulation speed.
+- `model.rs` owns stable-ID scene data. `physics.rs` owns Rapier handles and runtime state. Do not serialize Rapier internals.
+- The first Play or Step preserves an immutable original pre-simulation scene. Paused structural edits rebuild physics without replacing that original. Save and Recovery use the current scene while paused and the original while running; active playback remains structurally locked.
+- `commands.rs` provides bounded snapshot-based undo/redo for edits and paused simulation states. Record the current scene before every Play and Step. Reset records the current state when different, restores the original without consuming it, stops playback, and resets the clock; the restored original remains editable.
+- Scene files are validated, versioned, and written atomically. Recovery data belongs in the user's XDG state directory. Scenes have an optional 100 m default kill radius; culled bodies and attached constraints are removed from both Rapier and scene data without rebuilding the world.
+- Camera travel is unrestricted. Pan only with right drag; Space is exclusively Play/Pause. A permanent right-edge button hides/shows the inspector, and its left divider adjusts width independently of font size. The Settings menu retains inspector visibility, 12–24 px fonts (16 px default), and scene cleanup. The font slider edits a draft value and applies it after the release frame has been processed, preventing the resized slider from remapping the pointer and keeping layout stable during dragging. Font size, inspector width, normal window content size, and maximized state are validated and persisted atomically in `preferences.json` under the XDG state directory. Width is saved when divider dragging stops; window state is saved on close. Wayland provides content size through `Context::content_rect()` but not native window rectangles. Track only non-maximized size so maximizing does not overwrite the restore size, and apply both size and maximized state through `ViewportBuilder` at startup. Older preference files use defaults for missing fields. Other UI preferences are session-local while the kill radius is serialized with the scene.
+
+## Source map
+
+- `src/main.rs`: native entry point
+- `src/app.rs`: application state, interaction dispatch, simulation lifecycle
+- `src/model.rs`: bodies, shapes, joints, scene validation
+- `src/commands.rs`: undo/redo history
+- `src/physics.rs`: Rapier synchronization, springs, mouse forces, fixed-step clock
+- `src/camera.rs`: pan/zoom and world/screen transforms
+- `src/renderer.rs`: grid, bodies, joints, tool previews
+- `src/tools.rs`: tool state and geometry helpers
+- `src/scene_io.rs`: scene loading, validation, atomic saving, recovery, persistent UI preferences
+- `src/ui/`: toolbar, inspector, simulation controls, examples/help
+
+## Standard verification
+
+Run from the repository root with Rust loaded (`source "$HOME/.cargo/env"` when needed):
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo build --release
+```
+
+Run the actual app with native Wayland for the primary GUI verification:
+
+```sh
+WINIT_UNIX_BACKEND=wayland cargo run --release
+```
+
+Verify the complete workflow: create every shape, play/pause/step/reset, edit after pausing and after Reset, resume, drag at runtime, create an axle/motor and spring, edit materials, save/reopen, and load examples. Undo/redo must traverse edits, single steps, and successive paused states; Reset must always restore the first pre-simulation setup without destroying later paused history. Exercise right-drag panning (and confirm middle drag and Space+drag do not pan), the right-edge inspector toggle, divider resizing (which must survive an app restart), font sizes (which must retain the value captured at slider release and survive an app restart), and enabled/disabled kill-radius cleanup. Resize the normal window, maximize/unmaximize it, close, and restart to verify both window state and normal restore size. Profile repeatable stress scenes and report measured performance rather than assumed limits.
+
+## Progress
+
+- [x] Plan approved; Rust stable 1.99.1 installed user-locally with rustup.
+- [x] Wayland and X11 availability checked; Wayland selected as primary.
+- [x] Cargo project and dependencies initialized.
+- [x] Scene model, camera transforms, history, and Rapier wrapper implemented.
+- [x] Native application shell and interactive canvas.
+- [x] Complete shape editing and play/pause/step/reset lifecycle.
+- [x] Inspector, axles/motors, springs, and six built-in examples.
+- [x] Validated JSON persistence, XDG recovery, and unsaved-change handling.
+- [x] Usability update: discoverable panning, paused editing, optional kill radius, inspector toggle, and adjustable fonts.
+- [x] Original-state Reset, undo/redo for paused simulation states, right-only panning, and a sliding/resizable inspector with a permanent right-edge toggle.
+- [x] Font resizing applied after the slider release frame; font size, inspector width, normal window size, and maximized state persist between restarts.
+- [x] Seventeen unit tests, warning-free Clippy, optimized release, and Linux launcher.
+- [x] Native Wayland startup and visual layout check.
+- [x] User confirmed normal window resize persists between restarts.
+- [ ] Complete manual pointer-workflow pass (automated input injection is unavailable); maximized-state restoration also remains unconfirmed.
+
+## Current implementation notes
+
+The project is tracked in Git. Use Git to save future verified changes in focused commits; keep build artifacts and verification screenshots under the ignored `target/` directory. `Cargo.lock` pins the dependency graph. Rapier 0.36's high-level `PhysicsWorld` handles contacts and revolute constraints; motors use the force-based model with bounded torque, while springs and mouse dragging apply forces at their attachment points.
+
+Latest verification: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, all 17 tests (including full window-preference round-trip and legacy compatibility), and `cargo build --release` pass after the window-state change. The user manually confirmed that normal window resize persists between restarts; maximized-state restoration remains unconfirmed. The earlier history/inspector layout check covered the right-edge inspector toggle, resize divider, default panel layout, and right-drag pan hint using a recovered user scene. The headless `--benchmark` run measured 500 dynamic bodies plus ground for 600 steps at 0.112 ms/step (67.22 ms total); this is physics-only cost, not a GUI frame-rate measurement. Re-run benchmarks before comparing future results because timings vary by machine and load.
+
+Run the release directly with `WINIT_UNIX_BACKEND=wayland ./target/release/physics-sandbox`, or measure the same stress scene with `./target/release/physics-sandbox --benchmark`. Full GUI pointer interactions still require a manual pass; do not describe that as covered by the headless tests.
