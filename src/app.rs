@@ -55,6 +55,7 @@ pub struct SandboxApp {
     button_color_draft: [u8; 4],
     normal_window_size: [f32; 2],
     window_maximized: bool,
+    show_settings: bool,
     show_help: bool,
     pending: Option<PendingAction>,
     last_frame: Instant,
@@ -101,6 +102,7 @@ impl SandboxApp {
             button_color_draft: preferences.button_color,
             normal_window_size: preferences.window_size,
             window_maximized: preferences.maximized,
+            show_settings: false,
             show_help: false,
             pending: None,
             last_frame: Instant::now(),
@@ -682,53 +684,9 @@ impl SandboxApp {
                     }
                 }
             });
-            egui::containers::menu::MenuButton::new("Settings")
-                .config(
-                    egui::containers::menu::MenuConfig::new()
-                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
-                )
-                .ui(ui, |ui| {
-                    ui.checkbox(&mut self.show_inspector, "Show inspector");
-                    ui.horizontal(|ui| {
-                        ui.label("Font size");
-                        ui.add(
-                            egui::Slider::new(&mut self.font_size_draft, 12.0..=24.0).suffix(" px"),
-                        );
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("Button color");
-                        ui.color_edit_button_srgba_unmultiplied(&mut self.button_color_draft);
-                    });
-                    ui.separator();
-                    let previous = self.scene.clone();
-                    let mut scene_changed = false;
-                    ui.add_enabled_ui(!self.running, |ui| {
-                        let mut enabled = self.scene.kill_radius.is_some();
-                        if ui.checkbox(&mut enabled, "Remove distant bodies").changed() {
-                            self.scene.kill_radius = enabled.then_some(100.0);
-                            scene_changed = true;
-                        }
-                        if let Some(radius) = &mut self.scene.kill_radius {
-                            ui.horizontal(|ui| {
-                                ui.label("Kill radius");
-                                scene_changed |= ui
-                                    .add(
-                                        egui::DragValue::new(radius)
-                                            .speed(1.0)
-                                            .range(1.0..=100000.0)
-                                            .suffix(" m"),
-                                    )
-                                    .changed();
-                            });
-                            ui.label("Body centers beyond this distance are removed.");
-                        }
-                    });
-                    if scene_changed {
-                        self.history.record(&previous);
-                        self.dirty = true;
-                        self.rebuild_after_edit();
-                    }
-                });
+            if ui.button("Settings").clicked() {
+                self.show_settings = true;
+            }
             if ui.button("Undo").on_hover_text("Ctrl+Z").clicked() {
                 self.undo();
             }
@@ -992,6 +950,56 @@ impl SandboxApp {
         }
     }
 
+    fn show_settings(&mut self, context: &egui::Context) {
+        let mut open = self.show_settings;
+        egui::Window::new("Settings")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(340.0)
+            .show(context, |ui| {
+                ui.checkbox(&mut self.show_inspector, "Show inspector");
+                ui.horizontal(|ui| {
+                    ui.label("Font size");
+                    ui.add(egui::Slider::new(&mut self.font_size_draft, 12.0..=24.0).suffix(" px"));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Button color");
+                    ui.color_edit_button_srgba_unmultiplied(&mut self.button_color_draft);
+                });
+                ui.separator();
+                let previous = self.scene.clone();
+                let mut scene_changed = false;
+                ui.add_enabled_ui(!self.running, |ui| {
+                    let mut enabled = self.scene.kill_radius.is_some();
+                    if ui.checkbox(&mut enabled, "Remove distant bodies").changed() {
+                        self.scene.kill_radius = enabled.then_some(100.0);
+                        scene_changed = true;
+                    }
+                    if let Some(radius) = &mut self.scene.kill_radius {
+                        ui.horizontal(|ui| {
+                            ui.label("Kill radius");
+                            scene_changed |= ui
+                                .add(
+                                    egui::DragValue::new(radius)
+                                        .speed(1.0)
+                                        .range(1.0..=100000.0)
+                                        .suffix(" m"),
+                                )
+                                .changed();
+                        });
+                        ui.label("Body centers beyond this distance are removed.");
+                    }
+                });
+                if scene_changed {
+                    self.history.record(&previous);
+                    self.dirty = true;
+                    self.rebuild_after_edit();
+                }
+            });
+        self.show_settings = open;
+    }
+
     fn show_help(&mut self, context: &egui::Context) {
         let mut open = self.show_help;
         egui::Window::new("Quick start & shortcuts")
@@ -1251,6 +1259,7 @@ impl eframe::App for SandboxApp {
                 self.show_canvas(ui);
             },
         );
+        self.show_settings(&context);
         self.show_help(&context);
         self.show_unsaved(&context);
         if !context.input(|input| input.pointer.primary_down())
