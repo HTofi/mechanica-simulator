@@ -24,11 +24,7 @@ pub fn show(
                     .color(Color32::from_rgb(red, green, blue))
                     .strong(),
             );
-            ui.label(
-                RichText::new(&body.name)
-                    .color(Color32::from_rgb(235, 240, 248))
-                    .strong(),
-            );
+            ui.label(RichText::new(&body.name).strong());
         });
         ui.add_enabled_ui(!locked, |ui| {
             Grid::new("body_properties").num_columns(2).show(ui, |ui| {
@@ -139,12 +135,7 @@ pub fn show(
                     .changed();
                 ui.end_row();
                 ui.label("Fast-moving / CCD");
-                result.changed |= ui
-                    .checkbox(
-                        &mut body.ccd,
-                        RichText::new("Prevent tunneling").color(Color32::from_rgb(235, 240, 248)),
-                    )
-                    .changed();
+                result.changed |= ui.checkbox(&mut body.ccd, "Prevent tunneling").changed();
                 ui.end_row();
             });
         });
@@ -211,13 +202,7 @@ pub fn show(
                     } => {
                         ui.label(format!("Axle #{joint_id}"));
                         ui.add_enabled_ui(!locked, |ui| {
-                            result.changed |= ui
-                                .checkbox(
-                                    motor_enabled,
-                                    RichText::new("Motor enabled")
-                                        .color(Color32::from_rgb(235, 240, 248)),
-                                )
-                                .changed();
+                            result.changed |= ui.checkbox(motor_enabled, "Motor enabled").changed();
                             if *motor_enabled {
                                 result.changed |= ui
                                     .add(

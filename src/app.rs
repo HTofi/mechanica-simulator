@@ -132,21 +132,19 @@ impl SandboxApp {
 
     fn apply_button_hue(context: &egui::Context, hue: f32) {
         let mut visuals = egui::Visuals::dark();
-        visuals.widgets.inactive.weak_bg_fill = Self::theme_color(hue, 0.22, 0.68);
-        visuals.widgets.hovered.weak_bg_fill = Self::theme_color(hue, 0.28, 0.78);
-        visuals.widgets.active.weak_bg_fill = Self::theme_color(hue, 0.38, 0.88);
-        visuals.widgets.open.weak_bg_fill = Self::theme_color(hue, 0.28, 0.74);
+        visuals.widgets.inactive.weak_bg_fill = Self::theme_color(hue, 0.3, 0.32);
+        visuals.widgets.hovered.weak_bg_fill = Self::theme_color(hue, 0.36, 0.42);
+        visuals.widgets.active.weak_bg_fill = Self::theme_color(hue, 0.44, 0.52);
+        visuals.widgets.open.weak_bg_fill = Self::theme_color(hue, 0.34, 0.38);
         for widget in [
             &mut visuals.widgets.inactive,
             &mut visuals.widgets.hovered,
             &mut visuals.widgets.active,
             &mut visuals.widgets.open,
         ] {
-            widget.bg_stroke = egui::Stroke::new(1.0, Self::theme_color(hue, 0.45, 0.45));
-            widget.fg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(24, 30, 38));
+            widget.bg_stroke = egui::Stroke::new(1.0, Self::theme_color(hue, 0.4, 0.6));
         }
-        visuals.selection.bg_fill = Self::theme_color(hue, 0.48, 0.78);
-        visuals.selection.stroke = egui::Stroke::new(1.0, Color32::from_rgb(24, 30, 38));
+        visuals.selection.bg_fill = Self::theme_color(hue, 0.5, 0.48);
         context.set_visuals(visuals);
     }
 
@@ -687,10 +685,7 @@ impl SandboxApp {
                 }
             });
             ui.menu_button("Settings", |ui| {
-                ui.checkbox(
-                    &mut self.show_inspector,
-                    RichText::new("Show inspector").color(Color32::from_rgb(235, 240, 248)),
-                );
+                ui.checkbox(&mut self.show_inspector, "Show inspector");
                 ui.horizontal(|ui| {
                     ui.label("Font size");
                     ui.add(egui::Slider::new(&mut self.font_size_draft, 12.0..=24.0).suffix(" px"));
@@ -705,14 +700,7 @@ impl SandboxApp {
                 let mut scene_changed = false;
                 ui.add_enabled_ui(!self.running, |ui| {
                     let mut enabled = self.scene.kill_radius.is_some();
-                    if ui
-                        .checkbox(
-                            &mut enabled,
-                            RichText::new("Remove distant bodies")
-                                .color(Color32::from_rgb(235, 240, 248)),
-                        )
-                        .changed()
-                    {
+                    if ui.checkbox(&mut enabled, "Remove distant bodies").changed() {
                         self.scene.kill_radius = enabled.then_some(100.0);
                         scene_changed = true;
                     }
@@ -744,14 +732,8 @@ impl SandboxApp {
                 self.redo();
             }
             ui.separator();
-            ui.checkbox(
-                &mut self.snap,
-                RichText::new("Snap").color(Color32::from_rgb(235, 240, 248)),
-            );
-            ui.checkbox(
-                &mut self.show_grid,
-                RichText::new("Grid").color(Color32::from_rgb(235, 240, 248)),
-            );
+            ui.checkbox(&mut self.snap, "Snap");
+            ui.checkbox(&mut self.show_grid, "Grid");
             if ui.button("Reset camera").clicked() {
                 self.camera = Camera::default();
             }
@@ -767,11 +749,6 @@ impl SandboxApp {
                 let [red, green, blue] = tool.icon_color();
                 let font_id = egui::TextStyle::Body.resolve(ui.style());
                 let selected = self.tool == tool;
-                let text_color = if selected {
-                    Color32::from_rgb(24, 30, 38)
-                } else {
-                    Color32::from_rgb(235, 240, 248)
-                };
                 let mut text = egui::text::LayoutJob::default();
                 text.append(
                     tool.icon(),
@@ -787,7 +764,7 @@ impl SandboxApp {
                     0.0,
                     egui::TextFormat {
                         font_id,
-                        color: text_color,
+                        color: Color32::PLACEHOLDER,
                         ..Default::default()
                     },
                 );
@@ -874,23 +851,12 @@ impl SandboxApp {
             self.show_grid,
         );
         renderer::draw_tool_preview(&painter, viewport, self.camera, self.tool, &self.tool_state);
-        let hint_position = Pos2::new(viewport.left() + 12.0, viewport.bottom() - 10.0);
-        let hint_world = self.camera.screen_to_world(viewport, hint_position);
-        let hint_color = if self
-            .scene
-            .kill_radius
-            .is_some_and(|radius| hint_world.length() > radius * 0.6)
-        {
-            Color32::from_rgb(225, 236, 248)
-        } else {
-            Color32::from_rgb(35, 70, 100)
-        };
         painter.text(
-            hint_position,
+            Pos2::new(viewport.left() + 12.0, viewport.bottom() - 10.0),
             egui::Align2::LEFT_BOTTOM,
             "Pan: right drag  ·  Zoom: mouse wheel",
             egui::FontId::proportional(self.font_size * 0.75),
-            hint_color,
+            Color32::from_rgb(135, 145, 156),
         );
         self.handle_canvas(ui, viewport, &response);
     }
