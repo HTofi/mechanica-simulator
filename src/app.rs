@@ -51,8 +51,8 @@ pub struct SandboxApp {
     inspector_width: f32,
     font_size: f32,
     font_size_draft: f32,
-    button_hue: f32,
-    button_hue_draft: f32,
+    button_color: [u8; 4],
+    button_color_draft: [u8; 4],
     normal_window_size: [f32; 2],
     window_maximized: bool,
     show_help: bool,
@@ -65,7 +65,7 @@ pub struct SandboxApp {
 impl SandboxApp {
     pub fn new(context: &eframe::CreationContext<'_>) -> Self {
         let preferences = scene_io::load_preferences();
-        Self::apply_button_hue(&context.egui_ctx, preferences.button_hue);
+        Self::apply_button_color(&context.egui_ctx, preferences.button_color);
         let font_size = preferences.font_size;
         Self::apply_font_size(&context.egui_ctx, font_size);
         let recovered = scene_io::load_recovery();
@@ -97,8 +97,8 @@ impl SandboxApp {
             inspector_width: preferences.inspector_width,
             font_size,
             font_size_draft: font_size,
-            button_hue: preferences.button_hue,
-            button_hue_draft: preferences.button_hue,
+            button_color: preferences.button_color,
+            button_color_draft: preferences.button_color,
             normal_window_size: preferences.window_size,
             window_maximized: preferences.maximized,
             show_help: false,
@@ -120,31 +120,29 @@ impl SandboxApp {
         });
     }
 
-    fn theme_color(hue: f32, saturation: f32, value: f32) -> Color32 {
-        egui::epaint::Hsva {
-            h: hue / 360.0,
-            s: saturation,
-            v: value,
-            a: 1.0,
-        }
-        .into()
+    fn button_shade(color: [u8; 4], brightness: f32) -> Color32 {
+        let mut hsva: egui::epaint::Hsva =
+            Color32::from_rgba_unmultiplied(color[0], color[1], color[2], color[3]).into();
+        hsva.v = (hsva.v * brightness).min(1.0);
+        hsva.a = 1.0;
+        hsva.into()
     }
 
-    fn apply_button_hue(context: &egui::Context, hue: f32) {
+    fn apply_button_color(context: &egui::Context, color: [u8; 4]) {
         let mut visuals = egui::Visuals::dark();
-        visuals.widgets.inactive.weak_bg_fill = Self::theme_color(hue, 0.3, 0.32);
-        visuals.widgets.hovered.weak_bg_fill = Self::theme_color(hue, 0.36, 0.42);
-        visuals.widgets.active.weak_bg_fill = Self::theme_color(hue, 0.44, 0.52);
-        visuals.widgets.open.weak_bg_fill = Self::theme_color(hue, 0.34, 0.38);
+        visuals.widgets.inactive.weak_bg_fill = Self::button_shade(color, 1.0);
+        visuals.widgets.hovered.weak_bg_fill = Self::button_shade(color, 1.2);
+        visuals.widgets.active.weak_bg_fill = Self::button_shade(color, 1.4);
+        visuals.widgets.open.weak_bg_fill = Self::button_shade(color, 1.1);
         for widget in [
             &mut visuals.widgets.inactive,
             &mut visuals.widgets.hovered,
             &mut visuals.widgets.active,
             &mut visuals.widgets.open,
         ] {
-            widget.bg_stroke = egui::Stroke::new(1.0, Self::theme_color(hue, 0.4, 0.6));
+            widget.bg_stroke = egui::Stroke::new(1.0, Self::button_shade(color, 1.7));
         }
-        visuals.selection.bg_fill = Self::theme_color(hue, 0.5, 0.48);
+        visuals.selection.bg_fill = Self::button_shade(color, 1.3);
         context.set_visuals(visuals);
     }
 
@@ -154,7 +152,7 @@ impl SandboxApp {
             inspector_width: self.inspector_width,
             window_size: self.normal_window_size,
             maximized: self.window_maximized,
-            button_hue: self.button_hue,
+            button_color: self.button_color,
         };
         if let Err(error) = scene_io::save_preferences(&preferences) {
             self.status = error;
@@ -684,47 +682,53 @@ impl SandboxApp {
                     }
                 }
             });
-            ui.menu_button("Settings", |ui| {
-                ui.checkbox(&mut self.show_inspector, "Show inspector");
-                ui.horizontal(|ui| {
-                    ui.label("Font size");
-                    ui.add(egui::Slider::new(&mut self.font_size_draft, 12.0..=24.0).suffix(" px"));
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Button hue");
-                    ui.add(egui::Slider::new(&mut self.button_hue_draft, 0.0..=360.0).suffix("°"));
-                    ui.colored_label(Self::theme_color(self.button_hue_draft, 0.55, 0.9), "■");
-                });
-                ui.separator();
-                let previous = self.scene.clone();
-                let mut scene_changed = false;
-                ui.add_enabled_ui(!self.running, |ui| {
-                    let mut enabled = self.scene.kill_radius.is_some();
-                    if ui.checkbox(&mut enabled, "Remove distant bodies").changed() {
-                        self.scene.kill_radius = enabled.then_some(100.0);
-                        scene_changed = true;
+            egui::containers::menu::MenuButton::new("Settings")
+                .config(
+                    egui::containers::menu::MenuConfig::new()
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+                )
+                .ui(ui, |ui| {
+                    ui.checkbox(&mut self.show_inspector, "Show inspector");
+                    ui.horizontal(|ui| {
+                        ui.label("Font size");
+                        ui.add(
+                            egui::Slider::new(&mut self.font_size_draft, 12.0..=24.0).suffix(" px"),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Button color");
+                        ui.color_edit_button_srgba_unmultiplied(&mut self.button_color_draft);
+                    });
+                    ui.separator();
+                    let previous = self.scene.clone();
+                    let mut scene_changed = false;
+                    ui.add_enabled_ui(!self.running, |ui| {
+                        let mut enabled = self.scene.kill_radius.is_some();
+                        if ui.checkbox(&mut enabled, "Remove distant bodies").changed() {
+                            self.scene.kill_radius = enabled.then_some(100.0);
+                            scene_changed = true;
+                        }
+                        if let Some(radius) = &mut self.scene.kill_radius {
+                            ui.horizontal(|ui| {
+                                ui.label("Kill radius");
+                                scene_changed |= ui
+                                    .add(
+                                        egui::DragValue::new(radius)
+                                            .speed(1.0)
+                                            .range(1.0..=100000.0)
+                                            .suffix(" m"),
+                                    )
+                                    .changed();
+                            });
+                            ui.label("Body centers beyond this distance are removed.");
+                        }
+                    });
+                    if scene_changed {
+                        self.history.record(&previous);
+                        self.dirty = true;
+                        self.rebuild_after_edit();
                     }
-                    if let Some(radius) = &mut self.scene.kill_radius {
-                        ui.horizontal(|ui| {
-                            ui.label("Kill radius");
-                            scene_changed |= ui
-                                .add(
-                                    egui::DragValue::new(radius)
-                                        .speed(1.0)
-                                        .range(1.0..=100000.0)
-                                        .suffix(" m"),
-                                )
-                                .changed();
-                        });
-                        ui.label("Body centers beyond this distance are removed.");
-                    }
                 });
-                if scene_changed {
-                    self.history.record(&previous);
-                    self.dirty = true;
-                    self.rebuild_after_edit();
-                }
-            });
             if ui.button("Undo").on_hover_text("Ctrl+Z").clicked() {
                 self.undo();
             }
@@ -1257,10 +1261,10 @@ impl eframe::App for SandboxApp {
             self.save_preferences();
         }
         if !context.input(|input| input.pointer.primary_down())
-            && self.button_hue_draft != self.button_hue
+            && self.button_color_draft != self.button_color
         {
-            self.button_hue = self.button_hue_draft;
-            Self::apply_button_hue(&context, self.button_hue);
+            self.button_color = self.button_color_draft;
+            Self::apply_button_color(&context, self.button_color);
             self.save_preferences();
         }
     }

@@ -11,7 +11,7 @@ pub struct Preferences {
     pub inspector_width: f32,
     pub window_size: [f32; 2],
     pub maximized: bool,
-    pub button_hue: f32,
+    pub button_color: [u8; 4],
 }
 
 impl Default for Preferences {
@@ -21,7 +21,7 @@ impl Default for Preferences {
             inspector_width: 275.0,
             window_size: [1280.0, 800.0],
             maximized: false,
-            button_hue: 150.0,
+            button_color: [40, 65, 52, 255],
         }
     }
 }
@@ -94,9 +94,7 @@ fn load_preferences_from(path: &Path) -> Option<Preferences> {
         && preferences.inspector_width.is_finite()
         && (220.0..=10000.0).contains(&preferences.inspector_width)
         && (900.0..=16384.0).contains(&preferences.window_size[0])
-        && (600.0..=16384.0).contains(&preferences.window_size[1])
-        && preferences.button_hue.is_finite()
-        && (0.0..=360.0).contains(&preferences.button_hue))
+        && (600.0..=16384.0).contains(&preferences.window_size[1]))
     .then_some(preferences)
 }
 
@@ -193,11 +191,11 @@ mod tests {
             inspector_width: 420.0,
             window_size: [1440.0, 900.0],
             maximized: true,
-            button_hue: 285.0,
+            button_color: [32, 48, 72, 255],
         };
         save_preferences_to(&path, &preferences).unwrap();
         assert_eq!(load_preferences_from(&path), Some(preferences));
-        fs::write(&path, r#"{"font_size":18.0}"#).unwrap();
+        fs::write(&path, r#"{"font_size":18.0,"button_hue":150.0}"#).unwrap();
         assert_eq!(
             load_preferences_from(&path),
             Some(Preferences {
@@ -205,7 +203,7 @@ mod tests {
                 inspector_width: 275.0,
                 window_size: [1280.0, 800.0],
                 maximized: false,
-                button_hue: 150.0,
+                button_color: [40, 65, 52, 255],
             })
         );
         fs::remove_file(path).unwrap();
