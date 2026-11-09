@@ -221,6 +221,7 @@ impl Physics {
     fn apply_forces(&mut self, scene: &Scene, mouse_drag: Option<MouseDrag>) {
         for (_, body) in self.world.bodies.iter_mut() {
             body.reset_forces(false);
+            body.reset_torques(false);
         }
         let mut applications = Vec::new();
         for joint in &scene.joints {
@@ -439,6 +440,34 @@ mod tests {
             );
         }
         assert!(physics.rigid_body(1).unwrap().translation().x > 1.0);
+    }
+
+    #[test]
+    fn released_mouse_drag_removes_force_and_torque() {
+        let mut scene = Scene {
+            gravity: Vec2::ZERO,
+            ..Scene::default()
+        };
+        scene
+            .bodies
+            .push(Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO));
+        let mut physics = Physics::new(&scene);
+        physics.step(
+            &mut scene,
+            Some(MouseDrag {
+                body: 1,
+                local_anchor: Vec2::new(0.0, 0.5),
+                target: Vec2::new(1.0, 0.5),
+            }),
+        );
+        let after_drag = physics.rigid_body(1).unwrap().angvel();
+        assert!(after_drag.abs() > 0.1);
+        physics.step(&mut scene, None);
+        let after_release = physics.rigid_body(1).unwrap().angvel();
+        assert!(
+            (after_release - after_drag).abs() < 0.0001,
+            "angular velocity changed from {after_drag} to {after_release} after release"
+        );
     }
 
     #[test]
