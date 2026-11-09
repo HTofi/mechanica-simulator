@@ -803,7 +803,12 @@ impl SandboxApp {
         let viewport = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(viewport, Sense::click_and_drag());
         let painter = ui.painter_at(viewport);
-        renderer::draw_background(&painter, viewport, self.camera, self.scene.kill_radius);
+        renderer::draw_background(
+            &painter,
+            viewport,
+            self.scene.sky_top,
+            self.scene.sky_bottom,
+        );
         renderer::draw_scene(
             &painter,
             viewport,
@@ -813,6 +818,13 @@ impl SandboxApp {
             self.show_grid,
         );
         renderer::draw_tool_preview(&painter, viewport, self.camera, self.tool, &self.tool_state);
+        renderer::draw_scale_indicator(
+            &painter,
+            viewport,
+            self.camera,
+            self.font_size * 0.75,
+            self.scene.sky_bottom,
+        );
         painter.text(
             Pos2::new(viewport.left() + 12.0, viewport.bottom() - 10.0),
             egui::Align2::LEFT_BOTTOM,

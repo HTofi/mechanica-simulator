@@ -272,11 +272,23 @@ pub struct Scene {
     pub version: u32,
     pub name: String,
     pub gravity: Vec2,
+    #[serde(default = "default_sky_top")]
+    pub sky_top: [u8; 4],
+    #[serde(default = "default_sky_bottom")]
+    pub sky_bottom: [u8; 4],
     #[serde(default = "default_kill_radius")]
     pub kill_radius: Option<f32>,
     pub bodies: Vec<Body>,
     #[serde(default)]
     pub joints: Vec<Joint>,
+}
+
+fn default_sky_top() -> [u8; 4] {
+    [82, 164, 226, 255]
+}
+
+fn default_sky_bottom() -> [u8; 4] {
+    [190, 222, 242, 255]
 }
 
 fn default_kill_radius() -> Option<f32> {
@@ -289,6 +301,8 @@ impl Default for Scene {
             version: SCENE_VERSION,
             name: "Untitled".into(),
             gravity: Vec2::new(0.0, -9.81),
+            sky_top: default_sky_top(),
+            sky_bottom: default_sky_bottom(),
             kill_radius: default_kill_radius(),
             bodies: Vec::new(),
             joints: Vec::new(),
@@ -473,12 +487,14 @@ mod tests {
     }
 
     #[test]
-    fn kill_radius_is_validated_and_backward_compatible() {
+    fn scene_environment_is_validated_and_backward_compatible() {
         let legacy: Scene = serde_json::from_str(
             r#"{"version":1,"name":"Legacy","gravity":{"x":0.0,"y":-9.81},"bodies":[]}"#,
         )
         .unwrap();
         assert_eq!(legacy.kill_radius, Some(100.0));
+        assert_eq!(legacy.sky_top, [82, 164, 226, 255]);
+        assert_eq!(legacy.sky_bottom, [190, 222, 242, 255]);
         legacy.validate().unwrap();
 
         let invalid = Scene {

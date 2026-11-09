@@ -157,7 +157,11 @@ mod tests {
 
     #[test]
     fn scene_round_trip() {
-        let mut scene = Scene::default();
+        let mut scene = Scene {
+            sky_top: [20, 40, 80, 255],
+            sky_bottom: [90, 120, 160, 255],
+            ..Scene::default()
+        };
         scene.bodies.push(Body::new(
             7,
             Shape::Circle { radius: 1.0 },

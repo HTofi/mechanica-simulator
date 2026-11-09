@@ -165,6 +165,16 @@ pub fn show(
                     )
                     .changed();
                 ui.end_row();
+                ui.label("Sky top");
+                result.changed |= ui
+                    .color_edit_button_srgba_unmultiplied(&mut scene.sky_top)
+                    .changed();
+                ui.end_row();
+                ui.label("Sky bottom");
+                result.changed |= ui
+                    .color_edit_button_srgba_unmultiplied(&mut scene.sky_bottom)
+                    .changed();
+                ui.end_row();
             });
         });
         ui.add_space(12.0);

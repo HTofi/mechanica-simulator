@@ -8,101 +8,35 @@ const AXIS: Color32 = Color32::from_rgb(91, 145, 184);
 const SELECTED: Color32 = Color32::from_rgb(255, 145, 0);
 const PREVIEW: Color32 = Color32::from_rgb(0, 130, 145);
 
-pub fn draw_background(
-    painter: &Painter,
-    viewport: Rect,
-    camera: Camera,
-    kill_radius: Option<f32>,
-) {
-    const SKY_TOP: Color32 = Color32::from_rgb(82, 164, 226);
-    const SKY_BOTTOM: Color32 = Color32::from_rgb(190, 222, 242);
-    const NIGHT: Color32 = Color32::from_rgb(7, 14, 32);
-    const COLUMNS: usize = 32;
-    const ROWS: usize = 20;
+pub fn draw_background(painter: &Painter, viewport: Rect, top: [u8; 4], bottom: [u8; 4]) {
+    const ROWS: usize = 32;
+    let top = Color32::from_rgba_unmultiplied(top[0], top[1], top[2], top[3]);
+    let bottom = Color32::from_rgba_unmultiplied(bottom[0], bottom[1], bottom[2], bottom[3]);
     let mut mesh = Mesh::default();
     for row in 0..=ROWS {
-        for column in 0..=COLUMNS {
-            let screen = pos2(
-                viewport.left() + viewport.width() * column as f32 / COLUMNS as f32,
-                viewport.top() + viewport.height() * row as f32 / ROWS as f32,
-            );
-            let world = camera.screen_to_world(viewport, screen);
-            let sky = mix_color(SKY_TOP, SKY_BOTTOM, row as f32 / ROWS as f32);
-            let dimming = background_dimming(world, kill_radius);
-            mesh.colored_vertex(screen, mix_color(sky, NIGHT, dimming));
-        }
+        let amount = row as f32 / ROWS as f32;
+        let y = viewport.top() + viewport.height() * amount;
+        let color = mix_color(top, bottom, amount);
+        mesh.colored_vertex(pos2(viewport.left(), y), color);
+        mesh.colored_vertex(pos2(viewport.right(), y), color);
     }
     for row in 0..ROWS {
-        for column in 0..COLUMNS {
-            let top_left = (row * (COLUMNS + 1) + column) as u32;
-            let bottom_left = top_left + COLUMNS as u32 + 1;
-            mesh.add_triangle(top_left, bottom_left, top_left + 1);
-            mesh.add_triangle(top_left + 1, bottom_left, bottom_left + 1);
-        }
+        let top_left = (row * 2) as u32;
+        let bottom_left = top_left + 2;
+        mesh.add_triangle(top_left, bottom_left, top_left + 1);
+        mesh.add_triangle(top_left + 1, bottom_left, bottom_left + 1);
     }
     painter.add(EguiShape::mesh(mesh));
-    if let Some(radius) = kill_radius {
-        draw_stars(painter, viewport, camera, radius);
-    }
-}
-
-fn background_dimming(world: Vec2, kill_radius: Option<f32>) -> f32 {
-    kill_radius.map_or(0.0, |radius| {
-        smooth_step((world.length() / radius - 0.15) / 0.85)
-    })
 }
 
 fn mix_color(a: Color32, b: Color32, amount: f32) -> Color32 {
     let channel = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * amount).round() as u8;
-    Color32::from_rgb(
+    Color32::from_rgba_unmultiplied(
         channel(a.r(), b.r()),
         channel(a.g(), b.g()),
         channel(a.b(), b.b()),
+        channel(a.a(), b.a()),
     )
-}
-
-fn smooth_step(value: f32) -> f32 {
-    let value = value.clamp(0.0, 1.0);
-    value * value * (3.0 - 2.0 * value)
-}
-
-fn hash01(mut value: u32) -> f32 {
-    value ^= value >> 16;
-    value = value.wrapping_mul(0x7feb352d);
-    value ^= value >> 15;
-    value = value.wrapping_mul(0x846ca68b);
-    value ^= value >> 16;
-    value as f32 / u32::MAX as f32
-}
-
-fn draw_stars(painter: &Painter, viewport: Rect, camera: Camera, radius: f32) {
-    const SPACING: f32 = 72.0;
-    let columns = (viewport.width() / SPACING).ceil() as i32;
-    let rows = (viewport.height() / SPACING).ceil() as i32;
-    for cell_y in 0..=rows {
-        for cell_x in 0..=columns {
-            let seed =
-                (cell_x as u32).wrapping_mul(0x9e3779b1) ^ (cell_y as u32).wrapping_mul(0x85ebca6b);
-            let screen = pos2(
-                viewport.left() + (cell_x as f32 + 0.1 + hash01(seed) * 0.8) * SPACING,
-                viewport.top() + (cell_y as f32 + 0.1 + hash01(seed ^ 1) * 0.8) * SPACING,
-            );
-            let world = camera.screen_to_world(viewport, screen);
-            let dimming = background_dimming(world, Some(radius));
-            let visibility = smooth_step((dimming - 0.08) / 0.72);
-            if visibility == 0.0 {
-                continue;
-            }
-            let brightness = 200.0 + hash01(seed ^ 2) * 55.0;
-            let alpha = (visibility * brightness).round() as u8;
-            let size = 0.9 + hash01(seed ^ 3) * 1.3;
-            painter.circle_filled(
-                screen,
-                size,
-                Color32::from_rgba_unmultiplied(235, 242, 255, alpha),
-            );
-        }
-    }
 }
 
 pub fn draw_scene(
@@ -140,7 +74,9 @@ pub fn draw_scene(
                 painter.circle_filled(a, 6.0, Color32::from_rgb(35, 39, 45));
                 painter.circle_stroke(a, 6.0, Stroke::new(2.0, SELECTED));
             }
-            JointKind::Spring { .. } => draw_spring(painter, a, b),
+            JointKind::Spring { .. } => {
+                draw_spring(painter, a, b, camera.pixels_per_meter);
+            }
         }
     }
 }
@@ -258,7 +194,7 @@ fn draw_polygon(
     painter.add(EguiShape::convex_polygon(points, color, stroke));
 }
 
-fn draw_spring(painter: &Painter, a: Pos2, b: Pos2) {
+fn draw_spring(painter: &Painter, a: Pos2, b: Pos2, pixels_per_meter: f32) {
     let delta = b - a;
     let length = delta.length();
     if length < 1.0 {
@@ -266,16 +202,31 @@ fn draw_spring(painter: &Painter, a: Pos2, b: Pos2) {
     }
     let direction = delta / length;
     let normal = Pos2::new(-direction.y, direction.x).to_vec2();
-    let coils = (length / 12.0).round().clamp(4.0, 20.0) as usize;
+    let thickness = (pixels_per_meter * 0.05).clamp(2.5, 7.0);
+    let amplitude = (pixels_per_meter * 0.12)
+        .clamp(4.0, 12.0)
+        .min(length * 0.16);
+    let coil_spacing = (pixels_per_meter * 0.22).clamp(11.0, 26.0);
+    let coils = (length / coil_spacing).round().clamp(4.0, 24.0) as usize;
     let mut points = Vec::with_capacity(coils * 2 + 2);
     points.push(a);
     for index in 1..coils * 2 {
         let amount = index as f32 / (coils * 2) as f32;
         let side = if index % 2 == 0 { -1.0 } else { 1.0 };
-        points.push(a + delta * amount + normal * side * 5.0);
+        points.push(a + delta * amount + normal * side * amplitude);
     }
     points.push(b);
-    painter.add(EguiShape::line(points, Stroke::new(2.0, PREVIEW)));
+    let outline = Color32::from_rgb(20, 55, 65);
+    let wire = Color32::from_rgb(0, 145, 155);
+    painter.add(EguiShape::line(
+        points.clone(),
+        Stroke::new(thickness + 2.0, outline),
+    ));
+    painter.add(EguiShape::line(points, Stroke::new(thickness, wire)));
+    for endpoint in [a, b] {
+        painter.circle_filled(endpoint, thickness * 1.25, outline);
+        painter.circle_filled(endpoint, thickness * 0.55, wire);
+    }
 }
 
 fn endpoint_world(scene: &Scene, id: Option<ObjectId>, anchor: Vec2) -> Option<Vec2> {
@@ -317,14 +268,71 @@ fn draw_grid(painter: &Painter, viewport: Rect, camera: Camera) {
     }
 }
 
-fn grid_spacing(pixels_per_meter: f32) -> f32 {
-    let target = 55.0 / pixels_per_meter;
+fn nice_length(target: f32) -> f32 {
     let magnitude = 10.0_f32.powf(target.log10().floor());
     [1.0, 2.0, 5.0, 10.0]
         .into_iter()
         .map(|multiplier| multiplier * magnitude)
         .find(|spacing| *spacing >= target)
         .unwrap_or(10.0 * magnitude)
+}
+
+fn grid_spacing(pixels_per_meter: f32) -> f32 {
+    nice_length(55.0 / pixels_per_meter)
+}
+
+fn scale_length(pixels_per_meter: f32) -> f32 {
+    nice_length(100.0 / pixels_per_meter)
+}
+
+pub fn draw_scale_indicator(
+    painter: &Painter,
+    viewport: Rect,
+    camera: Camera,
+    font_size: f32,
+    sky_bottom: [u8; 4],
+) {
+    let world_length = scale_length(camera.pixels_per_meter);
+    let width = world_length * camera.pixels_per_meter;
+    let end = pos2(viewport.right() - 20.0, viewport.bottom() - 22.0);
+    let start = pos2(end.x - width, end.y);
+    let background =
+        Color32::from_rgba_unmultiplied(sky_bottom[0], sky_bottom[1], sky_bottom[2], sky_bottom[3]);
+    let luminance = 0.2126 * background.r() as f32
+        + 0.7152 * background.g() as f32
+        + 0.0722 * background.b() as f32;
+    let color = if luminance > 140.0 {
+        Color32::from_rgb(35, 70, 100)
+    } else {
+        Color32::from_rgb(235, 240, 248)
+    };
+    painter.line_segment([start, end], Stroke::new(2.0, color));
+    painter.line_segment(
+        [
+            start - eframe::egui::vec2(0.0, 5.0),
+            start + eframe::egui::vec2(0.0, 5.0),
+        ],
+        Stroke::new(2.0, color),
+    );
+    painter.line_segment(
+        [
+            end - eframe::egui::vec2(0.0, 5.0),
+            end + eframe::egui::vec2(0.0, 5.0),
+        ],
+        Stroke::new(2.0, color),
+    );
+    let label = if world_length < 1.0 {
+        format!("{} cm", (world_length * 100.0).round())
+    } else {
+        format!("{world_length:.0} m")
+    };
+    painter.text(
+        pos2(start.x + width / 2.0, start.y - 7.0),
+        eframe::egui::Align2::CENTER_BOTTOM,
+        label,
+        eframe::egui::FontId::proportional(font_size),
+        color,
+    );
 }
 
 pub fn draw_rounded_canvas(
@@ -389,10 +397,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn background_dimming_tracks_kill_radius() {
-        assert_eq!(background_dimming(Vec2::ZERO, Some(100.0)), 0.0);
-        assert_eq!(background_dimming(Vec2::new(100.0, 0.0), Some(100.0)), 1.0);
-        assert_eq!(background_dimming(Vec2::new(200.0, 0.0), Some(100.0)), 1.0);
-        assert_eq!(background_dimming(Vec2::new(200.0, 0.0), None), 0.0);
+    fn scale_uses_readable_metric_lengths() {
+        assert_eq!(scale_length(60.0), 2.0);
+        assert_eq!(scale_length(5.0), 20.0);
+        assert!((scale_length(500.0) - 0.2).abs() < 0.0001);
+        for pixels_per_meter in [5.0, 20.0, 60.0, 150.0, 500.0] {
+            let pixels = scale_length(pixels_per_meter) * pixels_per_meter;
+            assert!((100.0..=250.0).contains(&pixels));
+        }
     }
 }
