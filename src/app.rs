@@ -952,10 +952,11 @@ impl SandboxApp {
 
     fn show_settings(&mut self, context: &egui::Context) {
         let mut open = self.show_settings;
-        egui::Window::new("Settings")
+        egui::Window::new(RichText::new("Settings").color(Color32::WHITE))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .default_width(340.0)
             .show(context, |ui| {
                 ui.checkbox(&mut self.show_inspector, "Show inspector");
@@ -1002,8 +1003,9 @@ impl SandboxApp {
 
     fn show_help(&mut self, context: &egui::Context) {
         let mut open = self.show_help;
-        egui::Window::new("Quick start & shortcuts")
+        egui::Window::new(RichText::new("Quick start & shortcuts").color(Color32::WHITE))
             .open(&mut open)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .default_width(470.0)
             .show(context, |ui| {
                 ui.heading("Make your first experiment");
@@ -1040,7 +1042,7 @@ impl SandboxApp {
         if self.pending.is_none() {
             return;
         }
-        egui::Window::new("Unsaved changes")
+        egui::Window::new(RichText::new("Unsaved changes").color(Color32::WHITE))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -1253,8 +1255,17 @@ impl eframe::App for SandboxApp {
                 .id_salt("simulation"),
             |ui| self.show_simulation_controls(ui),
         );
+        ui.painter().rect(
+            canvas,
+            12.0,
+            panel_color,
+            egui::Stroke::new(1.0, Color32::from_rgb(75, 84, 94)),
+            egui::StrokeKind::Inside,
+        );
         ui.scope_builder(
-            egui::UiBuilder::new().max_rect(canvas).id_salt("canvas"),
+            egui::UiBuilder::new()
+                .max_rect(canvas.shrink(7.0))
+                .id_salt("canvas"),
             |ui| {
                 self.show_canvas(ui);
             },
