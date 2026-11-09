@@ -1198,6 +1198,7 @@ impl eframe::App for SandboxApp {
         );
         if openness > 0.0001 {
             ui.painter().rect_filled(inspector, 0.0, panel_color);
+            ui.painter().rect_filled(divider, 0.0, panel_color);
             if openness > 0.999 {
                 let response = ui.allocate_rect(divider, Sense::drag());
                 if response.hovered() || response.dragged() {
