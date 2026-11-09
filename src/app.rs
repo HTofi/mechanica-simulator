@@ -132,21 +132,21 @@ impl SandboxApp {
 
     fn apply_button_hue(context: &egui::Context, hue: f32) {
         let mut visuals = egui::Visuals::dark();
-        visuals.widgets.inactive.weak_bg_fill = Self::theme_color(hue, 0.24, 0.38);
-        visuals.widgets.hovered.weak_bg_fill = Self::theme_color(hue, 0.32, 0.5);
-        visuals.widgets.active.weak_bg_fill = Self::theme_color(hue, 0.4, 0.64);
-        visuals.widgets.open.weak_bg_fill = Self::theme_color(hue, 0.3, 0.45);
+        visuals.widgets.inactive.weak_bg_fill = Self::theme_color(hue, 0.22, 0.68);
+        visuals.widgets.hovered.weak_bg_fill = Self::theme_color(hue, 0.28, 0.78);
+        visuals.widgets.active.weak_bg_fill = Self::theme_color(hue, 0.38, 0.88);
+        visuals.widgets.open.weak_bg_fill = Self::theme_color(hue, 0.28, 0.74);
         for widget in [
             &mut visuals.widgets.inactive,
             &mut visuals.widgets.hovered,
             &mut visuals.widgets.active,
             &mut visuals.widgets.open,
         ] {
-            widget.bg_stroke = egui::Stroke::new(1.0, Self::theme_color(hue, 0.35, 0.72));
-            widget.fg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(245, 248, 252));
+            widget.bg_stroke = egui::Stroke::new(1.0, Self::theme_color(hue, 0.45, 0.45));
+            widget.fg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(24, 30, 38));
         }
-        visuals.selection.bg_fill = Self::theme_color(hue, 0.58, 0.66);
-        visuals.selection.stroke = egui::Stroke::new(1.0, Color32::WHITE);
+        visuals.selection.bg_fill = Self::theme_color(hue, 0.48, 0.78);
+        visuals.selection.stroke = egui::Stroke::new(1.0, Color32::from_rgb(24, 30, 38));
         context.set_visuals(visuals);
     }
 
@@ -508,12 +508,10 @@ impl SandboxApp {
         let mut body = Body::new(id, shape, position);
         body.rotation = rotation;
         body.body_type = body_type;
+        body.color = self.fresh_body_color();
         if body_type == BodyType::Static {
-            body.color = [75, 84, 94, 255];
             body.friction = 0.8;
             body.name = format!("Ground {id}");
-        } else {
-            body.color = self.fresh_body_color();
         }
         self.scene.bodies.push(body);
         self.selected = Some(id);
@@ -767,7 +765,7 @@ impl SandboxApp {
                     0.0,
                     egui::TextFormat {
                         font_id,
-                        color: Color32::from_rgb(245, 248, 252),
+                        color: Color32::from_rgb(24, 30, 38),
                         ..Default::default()
                     },
                 );
