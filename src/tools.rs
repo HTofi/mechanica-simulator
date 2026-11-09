@@ -37,6 +37,19 @@ impl Tool {
         }
     }
 
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Select => "↖",
+            Self::Box => "■",
+            Self::Circle => "●",
+            Self::Polygon => "▲",
+            Self::Plane => "━",
+            Self::Axle => "⊙",
+            Self::Spring => "∿",
+            Self::Delete => "×",
+        }
+    }
+
     pub fn shortcut(self) -> &'static str {
         match self {
             Self::Select => "V",

@@ -2623,6 +2623,7 @@ name = "physics-sandbox"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "fastrand",
  "rapier2d",
  "rfd",
  "serde",

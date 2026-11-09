@@ -62,7 +62,23 @@ pub struct SandboxApp {
 
 impl SandboxApp {
     pub fn new(context: &eframe::CreationContext<'_>) -> Self {
-        context.egui_ctx.set_visuals(egui::Visuals::dark());
+        let mut visuals = egui::Visuals::dark();
+        visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(61, 75, 96);
+        visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(75, 100, 133);
+        visuals.widgets.active.weak_bg_fill = Color32::from_rgb(90, 125, 168);
+        visuals.widgets.open.weak_bg_fill = Color32::from_rgb(70, 91, 120);
+        for widget in [
+            &mut visuals.widgets.inactive,
+            &mut visuals.widgets.hovered,
+            &mut visuals.widgets.active,
+            &mut visuals.widgets.open,
+        ] {
+            widget.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(140, 163, 193));
+            widget.fg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(245, 248, 252));
+        }
+        visuals.selection.bg_fill = Color32::from_rgb(43, 108, 168);
+        visuals.selection.stroke = egui::Stroke::new(1.0, Color32::WHITE);
+        context.egui_ctx.set_visuals(visuals);
         let preferences = scene_io::load_preferences();
         let font_size = preferences.font_size;
         Self::apply_font_size(&context.egui_ctx, font_size);
@@ -362,6 +378,39 @@ impl SandboxApp {
         }
     }
 
+    fn fresh_body_color(&self) -> [u8; 4] {
+        const PALETTE: [[u8; 3]; 12] = [
+            [235, 110, 90],
+            [244, 158, 66],
+            [236, 196, 64],
+            [140, 190, 80],
+            [65, 170, 125],
+            [50, 175, 180],
+            [70, 125, 205],
+            [135, 105, 200],
+            [178, 105, 190],
+            [225, 110, 155],
+            [210, 80, 85],
+            [165, 125, 90],
+        ];
+        let candidates: Vec<_> = PALETTE
+            .iter()
+            .filter(|color| {
+                !self.scene.bodies.iter().any(|body| {
+                    body.color[0] == color[0]
+                        && body.color[1] == color[1]
+                        && body.color[2] == color[2]
+                })
+            })
+            .collect();
+        let color = if candidates.is_empty() {
+            &PALETTE[fastrand::usize(..PALETTE.len())]
+        } else {
+            candidates[fastrand::usize(..candidates.len())]
+        };
+        [color[0], color[1], color[2], 255]
+    }
+
     fn finish_polygon(&mut self) {
         if self.tool_state.polygon.len() < 3 {
             self.status = "Add at least three vertices before finishing the polygon".into();
@@ -384,7 +433,9 @@ impl SandboxApp {
         }
         self.record_edit();
         let id = self.scene.next_id();
-        self.scene.bodies.push(Body::new(id, shape, center));
+        let mut body = Body::new(id, shape, center);
+        body.color = self.fresh_body_color();
+        self.scene.bodies.push(body);
         self.selected = Some(id);
         self.tool_state.clear();
         self.rebuild_after_edit();
@@ -442,6 +493,8 @@ impl SandboxApp {
             body.color = [75, 84, 94, 255];
             body.friction = 0.8;
             body.name = format!("Ground {id}");
+        } else {
+            body.color = self.fresh_body_color();
         }
         self.scene.bodies.push(body);
         self.selected = Some(id);
@@ -673,7 +726,7 @@ impl SandboxApp {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             for tool in Tool::ALL {
-                let text = format!("{}  {}", tool.label(), tool.shortcut());
+                let text = format!("{} {}  {}", tool.icon(), tool.label(), tool.shortcut());
                 if ui
                     .selectable_label(self.tool == tool, text)
                     .on_hover_text(tool.hint())
@@ -747,7 +800,7 @@ impl SandboxApp {
         let viewport = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(viewport, Sense::click_and_drag());
         let painter = ui.painter_at(viewport);
-        painter.rect_filled(viewport, 0.0, Color32::from_rgb(28, 32, 38));
+        renderer::draw_background(&painter, viewport, self.camera, self.scene.kill_radius);
         renderer::draw_scene(
             &painter,
             viewport,
@@ -757,12 +810,23 @@ impl SandboxApp {
             self.show_grid,
         );
         renderer::draw_tool_preview(&painter, viewport, self.camera, self.tool, &self.tool_state);
+        let hint_position = Pos2::new(viewport.left() + 12.0, viewport.bottom() - 10.0);
+        let hint_world = self.camera.screen_to_world(viewport, hint_position);
+        let hint_color = if self
+            .scene
+            .kill_radius
+            .is_some_and(|radius| hint_world.length() > radius * 0.6)
+        {
+            Color32::from_rgb(225, 236, 248)
+        } else {
+            Color32::from_rgb(35, 70, 100)
+        };
         painter.text(
-            Pos2::new(viewport.left() + 12.0, viewport.bottom() - 10.0),
+            hint_position,
             egui::Align2::LEFT_BOTTOM,
             "Pan: right drag  ·  Zoom: mouse wheel",
             egui::FontId::proportional(self.font_size * 0.75),
-            Color32::from_rgb(135, 145, 156),
+            hint_color,
         );
         self.handle_canvas(ui, viewport, &response);
     }
@@ -1040,6 +1104,13 @@ impl eframe::App for SandboxApp {
         let inspector_width = self
             .inspector_width
             .clamp(220.0_f32.min(max_inspector_width), max_inspector_width);
+        let openness = context.animate_bool_with_time(
+            egui::Id::unique("inspector_visibility"),
+            self.show_inspector,
+            0.2,
+        );
+        let visible_width = inspector_width * openness;
+        let visible_divider_width = divider_width * openness;
         let top = Rect::from_min_max(
             bounds.min,
             Pos2::new(bounds.right(), bounds.top() + top_height),
@@ -1053,21 +1124,16 @@ impl eframe::App for SandboxApp {
             Pos2::new(bounds.right(), bottom.top()),
         );
         let inspector = Rect::from_min_max(
-            Pos2::new(rail.left() - inspector_width, top.bottom()),
+            Pos2::new(rail.left() - visible_width, top.bottom()),
             Pos2::new(rail.left(), bottom.top()),
         );
         let divider = Rect::from_min_max(
-            Pos2::new(inspector.left() - divider_width, top.bottom()),
+            Pos2::new(inspector.left() - visible_divider_width, top.bottom()),
             Pos2::new(inspector.left(), bottom.top()),
         );
-        let canvas_right = if self.show_inspector {
-            divider.left()
-        } else {
-            rail.left()
-        };
         let canvas = Rect::from_min_max(
             Pos2::new(bounds.left(), top.bottom()),
-            Pos2::new(canvas_right, bottom.top()),
+            Pos2::new(divider.left(), bottom.top()),
         );
         let panel_color = Color32::from_rgb(35, 40, 47);
         ui.painter().rect_filled(top, 0.0, panel_color);
@@ -1079,30 +1145,43 @@ impl eframe::App for SandboxApp {
                 .id_salt("toolbar"),
             |ui| self.show_menu_and_tools(ui),
         );
-        if self.show_inspector {
+        if openness > 0.0001 {
             ui.painter().rect_filled(inspector, 0.0, panel_color);
             ui.painter().rect_filled(
                 Rect::from_center_size(divider.center(), egui::vec2(2.0, divider.height())),
                 0.0,
                 Color32::from_rgb(75, 84, 94),
             );
-            let response = ui.allocate_rect(divider, Sense::drag());
-            if response.hovered() || response.dragged() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            if openness > 0.999 {
+                let response = ui.allocate_rect(divider, Sense::drag());
+                if response.hovered() || response.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                }
+                if response.dragged() {
+                    let delta = ui.ctx().input(|input| input.pointer.delta().x);
+                    self.inspector_width = (self.inspector_width - delta)
+                        .clamp(220.0_f32.min(max_inspector_width), max_inspector_width);
+                }
+                if response.drag_stopped() {
+                    self.save_preferences();
+                }
             }
-            if response.dragged() {
-                let delta = ui.ctx().input(|input| input.pointer.delta().x);
-                self.inspector_width = (self.inspector_width - delta)
-                    .clamp(220.0_f32.min(max_inspector_width), max_inspector_width);
-            }
-            if response.drag_stopped() {
-                self.save_preferences();
-            }
+            let content_offset = inspector_width - visible_width;
+            let content = Rect::from_min_max(
+                Pos2::new(inspector.left(), top.bottom()),
+                Pos2::new(rail.left() + content_offset, bottom.top()),
+            );
             ui.scope_builder(
                 egui::UiBuilder::new()
-                    .max_rect(inspector.shrink2(egui::vec2(8.0, 6.0)))
+                    .max_rect(content.shrink2(egui::vec2(8.0, 6.0)))
                     .id_salt("inspector"),
-                |ui| self.show_inspector(ui),
+                |ui| {
+                    ui.set_clip_rect(inspector);
+                    if openness <= 0.999 {
+                        ui.disable();
+                    }
+                    self.show_inspector(ui);
+                },
             );
         }
         ui.scope_builder(

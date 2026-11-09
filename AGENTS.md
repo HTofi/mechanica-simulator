@@ -64,11 +64,12 @@ Verify the complete workflow: create every shape, play/pause/step/reset, edit af
 - [x] Original-state Reset, undo/redo for paused simulation states, right-only panning, and a sliding/resizable inspector with a permanent right-edge toggle.
 - [x] Font resizing applied after the slider release frame; font size, inspector width, normal window size, and maximized state persist between restarts.
 - [x] Fixed persistent off-center-force torque by clearing Rapier torques every step; regression test covers mouse release.
-- [x] Stabilized mouse dragging with mass/inertia-aware spring coefficients; regression test covers an off-center grab in the 500-body stress scene.
+- [x] Stabilized mouse dragging with mass/inertia-aware spring coefficients; regression test covers an off-center grab in the 500-body stress scene, and the user confirmed the fix.
+- [x] Visual refresh: higher-contrast controls, object icons, random new-body colors, white circle markers, animated inspector, and a bright sky that transitions to stars near the kill boundary.
 - [x] Nineteen unit tests, warning-free Clippy, optimized release, and Linux launcher.
 - [x] Native Wayland startup and visual layout check.
 - [x] User confirmed normal window resize persists between restarts.
-- [ ] Complete manual pointer-workflow pass (automated input injection is unavailable); maximized-state restoration also remains unconfirmed.
+- [ ] Complete manual pointer-workflow pass (automated input injection is unavailable); maximized-state restoration and the visual refresh also remain unconfirmed.
 
 ## Current implementation notes
 
@@ -76,6 +77,10 @@ The project is tracked in Git. Use Git to save future verified changes in focuse
 
 Mouse dragging uses a critically damped spring with a natural frequency of 15 rad/s, with coefficients derived from the effective mass at the grabbed point. The inverse effective mass combines the body's inverse mass with the squared anchor offset times its inverse angular inertia. Fixed stiffness and damping coefficients were unstable for lightweight bodies grabbed off-center: in the stress scene they drove a dragged ball to about 52.5 m/s and -94.2 rad/s. Do not restore mass-independent mouse-force coefficients; spring-joint forces are a separate model.
 
-Latest verification: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, all 19 tests, and `cargo build --release` pass after the mouse-drag stability fix. The stress-scene regression holds a lightweight ball 1 m above its settled position for 240 steps and asserts maximum speed below 20 m/s and angular speed below 30 rad/s. The corrected release launches with native Wayland; the user confirmed stress-scene dragging now works, while interactive throwing still needs manual confirmation. The user previously confirmed normal window resize persistence; maximized-state restoration remains unconfirmed. The headless `--benchmark` run measured 500 dynamic bodies plus ground for 600 steps at 0.105 ms/step (62.76 ms total); this is physics-only cost, not a GUI frame-rate measurement. Re-run benchmarks before comparing future results because timings vary by machine and load.
+The canvas uses a gradient mesh in world space. With a kill radius, it smoothly transitions from bright sky near the origin to dark blue at the boundary, starting at 15% of the radius; deterministic world-positioned stars fade in from 35% outward. Disabling the kill radius must disable both dimming and stars. Stars are hash-generated rather than randomized each frame so they do not flicker. New interactive dynamic bodies randomly select an unused color from a 12-color palette through `fastrand`; ground and examples keep their authored colors. Circles show rotation with a white dot at local `(0.8 * radius, 0)`, not a radius line. Shape/tool icons use bundled-font Unicode symbols and need no image assets.
+
+Inspector visibility animates over 200 ms using `Context::animate_bool_with_time`. Animate only its displayed width and the canvas edge; `inspector_width` remains the persistent target width. Contents use a clipped, fixed-width child UI and are disabled until fully open. Divider dragging and preference saving are also restricted to the fully open state so animation cannot corrupt the saved width.
+
+Latest verification: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, all 19 tests, and `cargo build --release` pass after the visual refresh. The release launches with native Wayland. Manual visual checks still need to cover icon glyphs, control contrast, random colors, inspector toggling/resizing, circle-marker rotation, and sky/stars with the kill radius enabled and disabled; interactive throwing and maximized-state restoration also remain unconfirmed. The headless `--benchmark` run measured 500 dynamic bodies plus ground for 600 steps at 0.123 ms/step (73.63 ms total); this is physics-only cost, not a GUI frame-rate measurement. Re-run benchmarks before comparing future results because timings vary by machine and load.
 
 Run the release directly with `WINIT_UNIX_BACKEND=wayland ./target/release/physics-sandbox`, or measure the same stress scene with `./target/release/physics-sandbox --benchmark`. Full GUI pointer interactions still require a manual pass; do not describe that as covered by the headless tests.

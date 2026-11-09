@@ -100,6 +100,14 @@ impl Shape {
         }
     }
 
+    pub fn icon(&self) -> &'static str {
+        match self {
+            Self::Circle { .. } => "●",
+            Self::Box { .. } => "■",
+            Self::Polygon { .. } => "▲",
+        }
+    }
+
     pub fn area(&self) -> f32 {
         match self {
             Self::Circle { radius } => PI * radius * radius,

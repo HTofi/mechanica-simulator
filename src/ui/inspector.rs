@@ -17,7 +17,7 @@ pub fn show(
     ui.heading("Inspector");
     ui.separator();
     if let Some(body) = selected.and_then(|id| scene.body_mut(id)) {
-        ui.label(RichText::new(body.shape.label()).strong());
+        ui.label(RichText::new(format!("{} {}", body.shape.icon(), body.name)).strong());
         ui.add_enabled_ui(!locked, |ui| {
             Grid::new("body_properties").num_columns(2).show(ui, |ui| {
                 ui.label("Name");
