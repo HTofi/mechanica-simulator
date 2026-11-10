@@ -1,5 +1,5 @@
 use crate::camera::Camera;
-use crate::model::{Body, JointKind, ObjectId, Scene, Shape, Vec2};
+use crate::model::{Body, JointKind, ObjectId, Scene, Shape, Vec2, triangulate_polygon};
 use crate::tools::{Tool, ToolState};
 use eframe::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape as EguiShape, Stroke, pos2};
 
@@ -200,11 +200,21 @@ fn draw_polygon(
     color: Color32,
     stroke: Stroke,
 ) {
-    let points = vertices
+    let points: Vec<_> = vertices
         .iter()
         .map(|point| camera.world_to_screen(viewport, body.world_point(*point)))
         .collect();
-    painter.add(EguiShape::convex_polygon(points, color, stroke));
+    if let Some(triangles) = triangulate_polygon(vertices) {
+        let mut mesh = Mesh::default();
+        for point in &points {
+            mesh.colored_vertex(*point, color);
+        }
+        for [a, b, c] in triangles {
+            mesh.add_triangle(a, b, c);
+        }
+        painter.add(EguiShape::mesh(mesh));
+    }
+    painter.add(EguiShape::closed_line(points, stroke));
 }
 
 fn draw_spring(painter: &Painter, a: Pos2, b: Pos2, pixels_per_meter: f32, color: [u8; 4]) {

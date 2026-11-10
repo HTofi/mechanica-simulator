@@ -1,7 +1,9 @@
 use crate::camera::Camera;
 use crate::commands::History;
 use crate::examples;
-use crate::model::{Body, Joint, JointKind, ObjectId, Scene, Shape, Vec2, signed_area};
+use crate::model::{
+    Body, Joint, JointKind, ObjectId, Scene, Shape, Vec2, polygon_centroid, signed_area,
+};
 use crate::physics::{MouseDrag, Physics, SimulationClock};
 use crate::renderer;
 use crate::scene_io;
@@ -438,11 +440,10 @@ impl SandboxApp {
             return;
         }
         let mut points = self.tool_state.polygon.clone();
-        let center = points
-            .iter()
-            .copied()
-            .fold(Vec2::ZERO, |sum, point| sum + point)
-            / points.len() as f32;
+        let Some(center) = polygon_centroid(&points) else {
+            self.status = "Polygon area is too small".into();
+            return;
+        };
         let mut vertices: Vec<_> = points.drain(..).map(|point| point - center).collect();
         if signed_area(&vertices) < 0.0 {
             vertices.reverse();

@@ -84,7 +84,7 @@ impl Tool {
             Self::Box => "Drag to draw a box. Hold Shift for a square.",
             Self::Circle => "Drag from the center to set the radius.",
             Self::Polygon => {
-                "Click vertices; double-click or press Enter to finish a convex polygon."
+                "Click vertices; double-click or press Enter to finish a convex or concave polygon."
             }
             Self::Axle => {
                 "Click a body to attach an axle to the body underneath or the background."

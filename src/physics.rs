@@ -329,7 +329,10 @@ fn collider(body: &Body) -> Option<Collider> {
         Shape::Box { half_extents } => ColliderBuilder::cuboid(half_extents.x, half_extents.y),
         Shape::Polygon { vertices } => {
             let points: Vec<_> = vertices.iter().copied().map(vector).collect();
-            ColliderBuilder::convex_hull(&points)?
+            let triangles = crate::model::triangulate_polygon(vertices)?;
+            let mesh = rapier2d::parry::shape::TriMesh::new(points, triangles).ok()?;
+            let compound = rapier2d::parry::shape::Compound::decompose_trimesh(&mesh)?;
+            ColliderBuilder::new(SharedShape::new(compound))
         }
     };
     Some(
@@ -376,6 +379,29 @@ mod tests {
             physics.step(&mut scene, None);
         }
         assert!(physics.rigid_body(1).unwrap().translation().y < start - 4.0);
+    }
+
+    #[test]
+    fn concave_polygon_uses_exact_convex_parts_and_mass() {
+        let vertices = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(2.0, 0.0),
+            Vec2::new(2.0, 1.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(1.0, 2.0),
+            Vec2::new(0.0, 2.0),
+        ];
+        let mut body = Body::new(1, Shape::Polygon { vertices }, Vec2::ZERO);
+        body.density = 2.0;
+        let collider = collider(&body).unwrap();
+        let compound = collider.shape().as_compound().unwrap();
+        assert!(compound.shapes().len() > 1);
+
+        let mut scene = Scene::default();
+        scene.bodies.push(body);
+        let physics = Physics::new(&scene);
+        let mass = physics.rigid_body(1).unwrap().mass();
+        assert!((mass - 6.0).abs() < 0.0001, "mass was {mass}");
     }
 
     #[test]

@@ -30,6 +30,10 @@ impl Vec2 {
         self.x * other.y - self.y * other.x
     }
 
+    pub fn dot(self, other: Self) -> f32 {
+        self.x * other.x + self.y * other.y
+    }
+
     pub fn distance(self, other: Self) -> f32 {
         (self - other).length()
     }
@@ -146,13 +150,7 @@ impl Shape {
             Self::Box { half_extents } => {
                 point.x.abs() <= half_extents.x && point.y.abs() <= half_extents.y
             }
-            Self::Polygon { vertices } => {
-                let winding = signed_area(vertices).signum();
-                vertices.iter().enumerate().all(|(index, vertex)| {
-                    let next = vertices[(index + 1) % vertices.len()];
-                    (next - *vertex).cross(point - *vertex) * winding >= 0.0
-                })
-            }
+            Self::Polygon { vertices } => point_in_polygon(vertices, point),
         }
     }
 }
@@ -440,6 +438,112 @@ pub fn signed_area(vertices: &[Vec2]) -> f32 {
         * 0.5
 }
 
+pub fn polygon_centroid(vertices: &[Vec2]) -> Option<Vec2> {
+    let mut weighted = Vec2::ZERO;
+    let mut twice_area = 0.0;
+    for (a, b) in vertices
+        .iter()
+        .zip(vertices.iter().cycle().skip(1))
+        .take(vertices.len())
+    {
+        let cross = a.cross(*b);
+        weighted += (*a + *b) * cross;
+        twice_area += cross;
+    }
+    (twice_area.abs() >= f32::EPSILON).then_some(weighted / (3.0 * twice_area))
+}
+
+pub fn triangulate_polygon(vertices: &[Vec2]) -> Option<Vec<[u32; 3]>> {
+    validate_polygon(vertices).ok()?;
+    let winding = signed_area(vertices).signum();
+    let mut remaining: Vec<u32> = (0..vertices.len() as u32).collect();
+    let mut triangles = Vec::with_capacity(vertices.len() - 2);
+
+    while remaining.len() > 3 {
+        let mut ear = None;
+        for index in 0..remaining.len() {
+            let previous = remaining[(index + remaining.len() - 1) % remaining.len()];
+            let current = remaining[index];
+            let next = remaining[(index + 1) % remaining.len()];
+            let a = vertices[previous as usize];
+            let b = vertices[current as usize];
+            let c = vertices[next as usize];
+            if (b - a).cross(c - b) * winding <= 0.0 {
+                continue;
+            }
+            let contains_vertex = remaining.iter().copied().any(|other| {
+                other != previous
+                    && other != current
+                    && other != next
+                    && point_in_triangle(vertices[other as usize], a, b, c)
+            });
+            if !contains_vertex {
+                ear = Some((index, previous, current, next));
+                break;
+            }
+        }
+        let (index, previous, current, next) = ear?;
+        triangles.push(if winding > 0.0 {
+            [previous, current, next]
+        } else {
+            [next, current, previous]
+        });
+        remaining.remove(index);
+    }
+
+    let [a, b, c] = [remaining[0], remaining[1], remaining[2]];
+    triangles.push(if winding > 0.0 { [a, b, c] } else { [c, b, a] });
+    Some(triangles)
+}
+
+fn point_in_triangle(point: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
+    let ab = (b - a).cross(point - a);
+    let bc = (c - b).cross(point - b);
+    let ca = (a - c).cross(point - c);
+    (ab >= 0.0 && bc >= 0.0 && ca >= 0.0) || (ab <= 0.0 && bc <= 0.0 && ca <= 0.0)
+}
+
+fn point_in_polygon(vertices: &[Vec2], point: Vec2) -> bool {
+    let mut inside = false;
+    for (a, b) in vertices
+        .iter()
+        .zip(vertices.iter().cycle().skip(1))
+        .take(vertices.len())
+    {
+        if point_on_segment(point, *a, *b) {
+            return true;
+        }
+        if (a.y > point.y) != (b.y > point.y) {
+            let crossing_x = a.x + (point.y - a.y) * (b.x - a.x) / (b.y - a.y);
+            if crossing_x > point.x {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+fn point_on_segment(point: Vec2, a: Vec2, b: Vec2) -> bool {
+    let edge = b - a;
+    (b - a).cross(point - a).abs() <= 0.000001
+        && (point - a).dot(edge) >= -0.000001
+        && (point - b).dot(edge) <= 0.000001
+}
+
+fn segments_intersect(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> bool {
+    let ab_c = (b - a).cross(c - a);
+    let ab_d = (b - a).cross(d - a);
+    let cd_a = (d - c).cross(a - c);
+    let cd_b = (d - c).cross(b - c);
+    let opposite =
+        |first: f32, second: f32| (first > 0.0 && second < 0.0) || (first < 0.0 && second > 0.0);
+    (opposite(ab_c, ab_d) && opposite(cd_a, cd_b))
+        || (ab_c == 0.0 && point_on_segment(c, a, b))
+        || (ab_d == 0.0 && point_on_segment(d, a, b))
+        || (cd_a == 0.0 && point_on_segment(a, c, d))
+        || (cd_b == 0.0 && point_on_segment(b, c, d))
+}
+
 pub fn validate_polygon(vertices: &[Vec2]) -> Result<(), String> {
     if vertices.len() < 3 || vertices.len() > 64 {
         return Err("A polygon needs between 3 and 64 vertices".into());
@@ -450,19 +554,27 @@ pub fn validate_polygon(vertices: &[Vec2]) -> Result<(), String> {
     if signed_area(vertices).abs() < 0.0001 {
         return Err("Polygon area is too small".into());
     }
-    let mut sign = 0.0_f32;
     for index in 0..vertices.len() {
         let a = vertices[index];
         let b = vertices[(index + 1) % vertices.len()];
         let c = vertices[(index + 2) % vertices.len()];
-        let cross = (b - a).cross(c - b);
-        if cross.abs() < 0.000001 {
+        if (b - a).length_squared() == 0.0 || (b - a).cross(c - b).abs() < 0.000001 {
             return Err("Polygon has a straight or duplicate edge".into());
         }
-        if sign == 0.0 {
-            sign = cross.signum();
-        } else if cross.signum() != sign {
-            return Err("Polygon must be convex and cannot self-intersect".into());
+    }
+    for first in 0..vertices.len() {
+        for second in first + 1..vertices.len() {
+            if (first + 1) % vertices.len() == second || (second + 1) % vertices.len() == first {
+                continue;
+            }
+            if segments_intersect(
+                vertices[first],
+                vertices[(first + 1) % vertices.len()],
+                vertices[second],
+                vertices[(second + 1) % vertices.len()],
+            ) {
+                return Err("Polygon edges cannot cross or touch".into());
+            }
         }
     }
     Ok(())
@@ -481,16 +593,93 @@ mod tests {
         assert!((recovered - local).length() < 0.00001);
     }
 
-    #[test]
-    fn rejects_concave_polygon() {
-        let vertices = vec![
+    fn concave_polygon() -> Vec<Vec2> {
+        vec![
             Vec2::new(0.0, 0.0),
             Vec2::new(2.0, 0.0),
-            Vec2::new(0.5, 0.5),
+            Vec2::new(2.0, 1.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(1.0, 2.0),
+            Vec2::new(0.0, 2.0),
+        ]
+    }
+
+    #[test]
+    fn concave_polygon_triangulates_in_both_winding_orders() {
+        let u_shape = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(3.0, 0.0),
+            Vec2::new(3.0, 3.0),
+            Vec2::new(2.0, 3.0),
+            Vec2::new(2.0, 1.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(1.0, 3.0),
+            Vec2::new(0.0, 3.0),
+        ];
+        for vertices in [concave_polygon(), u_shape] {
+            let expected_area = signed_area(&vertices).abs();
+            for reverse in [false, true] {
+                let mut vertices = vertices.clone();
+                if reverse {
+                    vertices.reverse();
+                }
+                validate_polygon(&vertices).unwrap();
+                let shape = Shape::Polygon {
+                    vertices: vertices.clone(),
+                };
+                let triangles = triangulate_polygon(&vertices).unwrap();
+                assert_eq!(triangles.len(), vertices.len() - 2);
+                let mut area = 0.0;
+                for [a, b, c] in triangles {
+                    let a = vertices[a as usize];
+                    let b = vertices[b as usize];
+                    let c = vertices[c as usize];
+                    area += (b - a).cross(c - a) * 0.5;
+                    assert!(shape.contains((a + b + c) / 3.0));
+                }
+                assert!((area - expected_area).abs() < 0.00001);
+            }
+        }
+    }
+
+    #[test]
+    fn concave_hit_testing_excludes_the_notch() {
+        let shape = Shape::Polygon {
+            vertices: concave_polygon(),
+        };
+        assert!(shape.contains(Vec2::new(0.5, 1.5)));
+        assert!(shape.contains(Vec2::new(1.5, 0.5)));
+        assert!(!shape.contains(Vec2::new(1.5, 1.5)));
+        assert!(shape.contains(Vec2::new(1.0, 1.5)));
+    }
+
+    #[test]
+    fn concave_centroid_is_area_weighted() {
+        let center = polygon_centroid(&concave_polygon()).unwrap();
+        assert!((center.x - 5.0 / 6.0).abs() < 0.00001);
+        assert!((center.y - 5.0 / 6.0).abs() < 0.00001);
+    }
+
+    #[test]
+    fn rejects_self_intersecting_and_degenerate_polygons() {
+        let self_intersecting = [
+            Vec2::new(0.0, 0.0),
             Vec2::new(2.0, 2.0),
             Vec2::new(0.0, 2.0),
+            Vec2::new(2.0, 0.0),
+            Vec2::new(3.0, -1.0),
         ];
-        assert!(validate_polygon(&vertices).is_err());
+        assert!(validate_polygon(&self_intersecting).is_err());
+        assert!(triangulate_polygon(&self_intersecting).is_none());
+
+        let straight_edge = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(2.0, 0.0),
+            Vec2::new(2.0, 1.0),
+            Vec2::new(0.0, 1.0),
+        ];
+        assert!(validate_polygon(&straight_edge).is_err());
     }
 
     #[test]
