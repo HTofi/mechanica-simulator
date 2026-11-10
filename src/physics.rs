@@ -230,6 +230,16 @@ impl Physics {
         self.world.bodies.get(*self.handles.get(&id)?)
     }
 
+    pub fn freeze_body(&mut self, id: ObjectId) {
+        let Some(handle) = self.handles.get(&id).copied() else {
+            return;
+        };
+        if let Some(body) = self.world.bodies.get_mut(handle) {
+            body.set_linvel(Vector::ZERO, true);
+            body.set_angvel(0.0, true);
+        }
+    }
+
     fn handle_or_background(&self, id: Option<ObjectId>) -> Option<RigidBodyHandle> {
         match id {
             Some(id) => self.handles.get(&id).copied(),
@@ -379,6 +389,70 @@ mod tests {
             physics.step(&mut scene, None);
         }
         assert!(physics.rigid_body(1).unwrap().translation().y < start - 4.0);
+    }
+
+    #[test]
+    fn freeze_stops_linear_and_angular_motion() {
+        let mut scene = Scene {
+            gravity: Vec2::ZERO,
+            ..Scene::default()
+        };
+        let mut body = Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO);
+        body.linear_velocity = Vec2::new(2.0, -1.0);
+        body.angular_velocity = 3.0;
+        scene.bodies.push(body);
+        let mut physics = Physics::new(&scene);
+
+        scene.bodies[0].linear_velocity = Vec2::ZERO;
+        scene.bodies[0].angular_velocity = 0.0;
+        physics.freeze_body(1);
+        physics.rebuild(&scene);
+        for _ in 0..60 {
+            physics.step(&mut scene, None);
+        }
+        physics.sync_scene(&mut scene, 1.0);
+        assert_eq!(scene.bodies[0].position, Vec2::ZERO);
+        assert_eq!(scene.bodies[0].rotation, 0.0);
+        assert_eq!(scene.bodies[0].linear_velocity, Vec2::ZERO);
+        assert_eq!(scene.bodies[0].angular_velocity, 0.0);
+    }
+
+    #[test]
+    fn live_rebuild_preserves_motion_and_simulation_continuity() {
+        let mut scene = Scene {
+            gravity: Vec2::ZERO,
+            ..Scene::default()
+        };
+        let mut body = Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO);
+        body.linear_velocity = Vec2::new(1.0, 0.5);
+        body.angular_velocity = 0.5;
+        scene.bodies.push(body);
+        let mut physics = Physics::new(&scene);
+        for _ in 0..30 {
+            physics.step(&mut scene, None);
+        }
+        physics.sync_scene(&mut scene, 1.0);
+        let expected_position = scene.bodies[0].position;
+        let expected_velocity = scene.bodies[0].linear_velocity;
+
+        scene.bodies.push(Body::new(
+            2,
+            Shape::Circle { radius: 0.25 },
+            Vec2::new(4.0, 0.0),
+        ));
+        physics.rebuild(&scene);
+        let body = physics.rigid_body(1).unwrap();
+        assert!((vec2(body.translation()) - expected_position).length() < 0.00001);
+        assert!((vec2(body.linvel()) - expected_velocity).length() < 0.00001);
+        assert!(physics.rigid_body(2).is_some());
+
+        for _ in 0..30 {
+            physics.step(&mut scene, None);
+        }
+        let position = physics.rigid_body(1).unwrap().translation();
+        assert!(
+            (vec2(position) - (expected_position + expected_velocity * 0.25)).length() < 0.0001
+        );
     }
 
     #[test]

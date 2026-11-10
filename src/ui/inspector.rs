@@ -5,6 +5,7 @@ use eframe::egui::{Color32, ComboBox, DragValue, Grid, RichText, Ui};
 pub struct InspectorResult {
     pub changed: bool,
     pub delete_joint: Option<ObjectId>,
+    pub freeze_body: Option<ObjectId>,
 }
 
 pub fn show(
@@ -26,7 +27,7 @@ pub fn show(
             );
             ui.label(RichText::new(&body.name).strong());
         });
-        ui.add_enabled_ui(!locked, |ui| {
+        ui.scope(|ui| {
             Grid::new("body_properties").num_columns(2).show(ui, |ui| {
                 ui.label("Name");
                 result.changed |= ui.text_edit_singleline(&mut body.name).changed();
@@ -46,60 +47,67 @@ pub fn show(
                             .changed();
                     });
                 ui.end_row();
-                ui.label("Position X / Y");
-                ui.horizontal(|ui| {
+                ui.add_enabled_ui(!locked, |ui| {
+                    ui.label("Position X / Y");
+                    ui.horizontal(|ui| {
+                        result.changed |= ui
+                            .add(
+                                DragValue::new(&mut body.position.x)
+                                    .speed(0.05)
+                                    .suffix(" m"),
+                            )
+                            .changed();
+                        result.changed |= ui
+                            .add(
+                                DragValue::new(&mut body.position.y)
+                                    .speed(0.05)
+                                    .suffix(" m"),
+                            )
+                            .changed();
+                    });
+                    ui.end_row();
+                    ui.label("Rotation");
+                    let mut degrees = body.rotation.to_degrees();
+                    if ui
+                        .add(DragValue::new(&mut degrees).speed(1.0).suffix("°"))
+                        .changed()
+                    {
+                        body.rotation = degrees.to_radians();
+                        result.changed = true;
+                    }
+                    ui.end_row();
+                    ui.label("Velocity X / Y");
+                    ui.horizontal(|ui| {
+                        result.changed |= ui
+                            .add(
+                                DragValue::new(&mut body.linear_velocity.x)
+                                    .speed(0.1)
+                                    .suffix(" m/s"),
+                            )
+                            .changed();
+                        result.changed |= ui
+                            .add(
+                                DragValue::new(&mut body.linear_velocity.y)
+                                    .speed(0.1)
+                                    .suffix(" m/s"),
+                            )
+                            .changed();
+                    });
+                    ui.end_row();
+                    ui.label("Angular velocity");
                     result.changed |= ui
                         .add(
-                            DragValue::new(&mut body.position.x)
-                                .speed(0.05)
-                                .suffix(" m"),
+                            DragValue::new(&mut body.angular_velocity)
+                                .speed(0.1)
+                                .suffix(" rad/s"),
                         )
                         .changed();
-                    result.changed |= ui
-                        .add(
-                            DragValue::new(&mut body.position.y)
-                                .speed(0.05)
-                                .suffix(" m"),
-                        )
-                        .changed();
+                    ui.end_row();
                 });
-                ui.end_row();
-                ui.label("Rotation");
-                let mut degrees = body.rotation.to_degrees();
-                if ui
-                    .add(DragValue::new(&mut degrees).speed(1.0).suffix("°"))
-                    .changed()
-                {
-                    body.rotation = degrees.to_radians();
-                    result.changed = true;
+                ui.label("Motion");
+                if ui.button("Freeze").clicked() {
+                    result.freeze_body = Some(body.id);
                 }
-                ui.end_row();
-                ui.label("Velocity X / Y");
-                ui.horizontal(|ui| {
-                    result.changed |= ui
-                        .add(
-                            DragValue::new(&mut body.linear_velocity.x)
-                                .speed(0.1)
-                                .suffix(" m/s"),
-                        )
-                        .changed();
-                    result.changed |= ui
-                        .add(
-                            DragValue::new(&mut body.linear_velocity.y)
-                                .speed(0.1)
-                                .suffix(" m/s"),
-                        )
-                        .changed();
-                });
-                ui.end_row();
-                ui.label("Angular velocity");
-                result.changed |= ui
-                    .add(
-                        DragValue::new(&mut body.angular_velocity)
-                            .speed(0.1)
-                            .suffix(" rad/s"),
-                    )
-                    .changed();
                 ui.end_row();
                 ui.label("Density");
                 result.changed |= ui
@@ -144,7 +152,7 @@ pub fn show(
         ui.label(format!("Speed: {:.2} m/s", body.linear_velocity.length()));
     } else {
         ui.label("Scene");
-        ui.add_enabled_ui(!locked, |ui| {
+        ui.scope(|ui| {
             result.changed |= ui.text_edit_singleline(&mut scene.name).changed();
             Grid::new("environment").num_columns(2).show(ui, |ui| {
                 ui.label("Gravity X");
@@ -178,7 +186,7 @@ pub fn show(
             });
         });
         ui.add_space(12.0);
-        ui.label("Select an object to edit its material and motion. Pause the simulation to make changes.");
+        ui.label("Select an object to edit its properties. Pause to edit position, rotation, or velocity.");
         ui.add_space(8.0);
         ui.label(format!(
             "{} bodies · {} joints",
@@ -211,7 +219,7 @@ pub fn show(
                         motor_torque,
                     } => {
                         ui.label(format!("Axle #{joint_id}"));
-                        ui.add_enabled_ui(!locked, |ui| {
+                        ui.scope(|ui| {
                             result.changed |= ui.checkbox(motor_enabled, "Motor enabled").changed();
                             if *motor_enabled {
                                 result.changed |= ui
@@ -240,7 +248,7 @@ pub fn show(
                         damping,
                     } => {
                         ui.label(format!("Spring #{joint_id}"));
-                        ui.add_enabled_ui(!locked, |ui| {
+                        ui.scope(|ui| {
                             result.changed |= ui
                                 .add(
                                     DragValue::new(rest_length)
@@ -278,7 +286,7 @@ pub fn show(
                     }
                     JointKind::Fixed => {
                         ui.label(format!("Glue #{joint_id}"));
-                        ui.add_enabled_ui(!locked, |ui| {
+                        ui.scope(|ui| {
                             ui.horizontal(|ui| {
                                 ui.label("Color");
                                 result.changed |= ui
@@ -288,10 +296,7 @@ pub fn show(
                         });
                     }
                 }
-                if ui
-                    .add_enabled(!locked, eframe::egui::Button::new("Remove constraint"))
-                    .clicked()
-                {
+                if ui.button("Remove constraint").clicked() {
                     result.delete_joint = Some(joint_id);
                 }
             });

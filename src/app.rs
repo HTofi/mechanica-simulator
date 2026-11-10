@@ -226,12 +226,7 @@ impl SandboxApp {
         let Some(path) = path else {
             return false;
         };
-        let scene = if self.running {
-            self.experiment.as_ref().unwrap_or(&self.scene)
-        } else {
-            &self.scene
-        };
-        match scene_io::save(scene, &path) {
+        match scene_io::save(&self.scene, &path) {
             Ok(()) => {
                 self.current_file = Some(path);
                 self.dirty = false;
@@ -319,12 +314,15 @@ impl SandboxApp {
     }
 
     fn rebuild_after_edit(&mut self) {
+        if self.running {
+            self.physics.sync_scene(&mut self.scene, 1.0);
+        }
         self.physics.rebuild(&self.scene);
     }
 
     fn undo(&mut self) {
         if self.running {
-            self.status = "Pause the experiment before editing".into();
+            self.status = "Pause the experiment before using undo or redo".into();
             return;
         }
         if let Some(scene) = self.history.undo(&self.scene) {
@@ -338,7 +336,7 @@ impl SandboxApp {
 
     fn redo(&mut self) {
         if self.running {
-            self.status = "Pause the experiment before editing".into();
+            self.status = "Pause the experiment before using undo or redo".into();
             return;
         }
         if let Some(scene) = self.history.redo(&self.scene) {
@@ -351,9 +349,6 @@ impl SandboxApp {
     }
 
     fn delete_selected(&mut self) {
-        if self.running {
-            return;
-        }
         let Some(id) = self.selected else {
             return;
         };
@@ -362,14 +357,21 @@ impl SandboxApp {
         self.scene
             .joints
             .retain(|joint| joint.body_a != Some(id) && joint.body_b != Some(id));
+        if self.drag.as_ref().is_some_and(|drag| drag.body == id) {
+            self.drag = None;
+        }
+        if self
+            .tool_state
+            .joint_first
+            .is_some_and(|endpoint| endpoint.body == Some(id))
+        {
+            self.tool_state.joint_first = None;
+        }
         self.selected = None;
         self.rebuild_after_edit();
     }
 
     fn duplicate_selected(&mut self) {
-        if self.running {
-            return;
-        }
         let Some(mut body) = self.selected.and_then(|id| self.scene.body(id)).cloned() else {
             return;
         };
@@ -380,15 +382,6 @@ impl SandboxApp {
         self.selected = Some(body.id);
         self.scene.bodies.push(body);
         self.rebuild_after_edit();
-    }
-
-    fn editing_blocked(&mut self) -> bool {
-        if self.running {
-            self.status = "Pause the experiment before making structural edits".into();
-            true
-        } else {
-            false
-        }
     }
 
     fn snap(&self, point: Vec2) -> Vec2 {
@@ -547,9 +540,6 @@ impl SandboxApp {
     }
 
     fn create_joint_at(&mut self, world: Vec2) {
-        if self.editing_blocked() {
-            return;
-        }
         let Some(body) = self.scene.hit_test(world) else {
             self.status = "Click a body to create an axle or glue joint".into();
             return;
@@ -751,11 +741,18 @@ impl SandboxApp {
             let previous = self.scene.clone();
             let locked = self.running;
             let result = inspector::show(ui, &mut self.scene, self.selected, locked);
-            if result.changed || result.delete_joint.is_some() {
+            if result.changed || result.delete_joint.is_some() || result.freeze_body.is_some() {
                 self.history.record(&previous);
                 self.dirty = true;
                 if let Some(id) = result.delete_joint {
                     self.scene.joints.retain(|joint| joint.id != id);
+                }
+                if let Some(id) = result.freeze_body {
+                    if let Some(body) = self.scene.body_mut(id) {
+                        body.linear_velocity = Vec2::ZERO;
+                        body.angular_velocity = 0.0;
+                    }
+                    self.physics.freeze_body(id);
                 }
                 self.rebuild_after_edit();
             }
@@ -884,7 +881,7 @@ impl SandboxApp {
 
         match self.tool {
             Tool::Box | Tool::Circle => {
-                if response.drag_started_by(PointerButton::Primary) && !self.editing_blocked() {
+                if response.drag_started_by(PointerButton::Primary) {
                     self.tool_state.start = Some(snapped);
                     self.tool_state.current = Some(snapped);
                 }
@@ -949,7 +946,6 @@ impl SandboxApp {
             }
             Tool::Delete => {
                 if response.clicked()
-                    && !self.editing_blocked()
                     && let Some(id) = self.scene.hit_test(world)
                 {
                     self.selected = Some(id);
@@ -959,7 +955,7 @@ impl SandboxApp {
             Tool::Polygon => {
                 if response.double_clicked() {
                     self.finish_polygon();
-                } else if response.clicked() && !self.editing_blocked() {
+                } else if response.clicked() {
                     self.tool_state.polygon.push(snapped);
                 }
             }
@@ -969,7 +965,7 @@ impl SandboxApp {
                 }
             }
             Tool::Spring => {
-                if response.clicked() && !self.editing_blocked() {
+                if response.clicked() {
                     let endpoint = Endpoint {
                         body: self.scene.hit_test(world),
                         world,
@@ -1006,7 +1002,7 @@ impl SandboxApp {
                 ui.separator();
                 let previous = self.scene.clone();
                 let mut scene_changed = false;
-                ui.add_enabled_ui(!self.running, |ui| {
+                {
                     let mut enabled = self.scene.kill_radius.is_some();
                     if ui.checkbox(&mut enabled, "Remove distant bodies").changed() {
                         self.scene.kill_radius = enabled.then_some(300.0);
@@ -1026,7 +1022,7 @@ impl SandboxApp {
                         });
                         ui.label("Body centers beyond this distance are removed.");
                     }
-                });
+                }
                 if scene_changed {
                     self.history.record(&previous);
                     self.dirty = true;
@@ -1147,12 +1143,7 @@ impl eframe::App for SandboxApp {
             }
         }
         if self.dirty && self.last_recovery.elapsed() >= Duration::from_secs(5) {
-            let scene = if self.running {
-                self.experiment.as_ref().unwrap_or(&self.scene)
-            } else {
-                &self.scene
-            };
-            if let Err(error) = scene_io::save_recovery(scene) {
+            if let Err(error) = scene_io::save_recovery(&self.scene) {
                 self.status = error;
             }
             self.last_recovery = Instant::now();
