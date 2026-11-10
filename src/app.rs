@@ -422,7 +422,7 @@ impl SandboxApp {
 
     fn snap(&self, point: Vec2) -> Vec2 {
         if self.snap {
-            Vec2::new((point.x * 4.0).round() / 4.0, (point.y * 4.0).round() / 4.0)
+            crate::tools::snap_to_grid(point, renderer::grid_spacing(self.camera.pixels_per_meter))
         } else {
             point
         }

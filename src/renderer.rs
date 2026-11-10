@@ -335,7 +335,7 @@ fn nice_length(target: f32) -> f32 {
         .unwrap_or(10.0 * magnitude)
 }
 
-fn grid_spacing(pixels_per_meter: f32) -> f32 {
+pub fn grid_spacing(pixels_per_meter: f32) -> f32 {
     nice_length(55.0 / pixels_per_meter)
 }
 

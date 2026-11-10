@@ -115,3 +115,27 @@ impl ToolState {
         *self = Self::default();
     }
 }
+
+pub fn snap_to_grid(point: Vec2, spacing: f32) -> Vec2 {
+    Vec2::new(
+        (point.x / spacing).round() * spacing,
+        (point.y / spacing).round() * spacing,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapping_uses_the_visible_grid_spacing() {
+        assert_eq!(
+            snap_to_grid(Vec2::new(0.63, -0.63), 0.5),
+            Vec2::new(0.5, -0.5)
+        );
+        assert_eq!(
+            snap_to_grid(Vec2::new(0.63, -0.63), 0.25),
+            Vec2::new(0.75, -0.75)
+        );
+    }
+}
