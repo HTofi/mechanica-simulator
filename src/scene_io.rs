@@ -168,6 +168,8 @@ mod tests {
                 center: Vec2::new(4.0, -2.0),
                 pixels_per_meter: 240.0,
             }),
+            solver_iterations: 12,
+            substeps: 4,
             ..Scene::default()
         };
         scene.bodies.push(Body::new(

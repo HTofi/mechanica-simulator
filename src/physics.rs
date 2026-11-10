@@ -163,8 +163,12 @@ impl Physics {
     pub fn step(&mut self, scene: &mut Scene, mouse_drag: Option<MouseDrag>) -> usize {
         self.previous.clone_from(&self.current);
         self.world.gravity = vector(scene.gravity);
-        self.apply_forces(scene, mouse_drag);
-        self.world.step();
+        self.world.integration_parameters.num_solver_iterations = scene.solver_iterations as usize;
+        self.world.integration_parameters.dt = FIXED_DT / scene.substeps as f32;
+        for _ in 0..scene.substeps {
+            self.apply_forces(scene, mouse_drag);
+            self.world.step();
+        }
         for (id, handle) in &self.handles {
             if let Some(body) = self.world.bodies.get(*handle) {
                 self.current.insert(
@@ -389,6 +393,72 @@ mod tests {
             physics.step(&mut scene, None);
         }
         assert!(physics.rigid_body(1).unwrap().translation().y < start - 4.0);
+    }
+
+    #[test]
+    fn physics_accuracy_settings_reach_rapier() {
+        let mut scene = Scene {
+            solver_iterations: 12,
+            substeps: 4,
+            ..Scene::default()
+        };
+        scene
+            .bodies
+            .push(Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO));
+        let mut physics = Physics::new(&scene);
+        physics.step(&mut scene, None);
+        assert_eq!(
+            physics.world.integration_parameters.num_solver_iterations,
+            12
+        );
+        assert!((physics.world.integration_parameters.dt - FIXED_DT / 4.0).abs() < 0.0000001);
+    }
+
+    fn spring_total_energy(physics: &Physics, scene: &Scene) -> f32 {
+        let body = physics.rigid_body(1).unwrap();
+        let joint = &scene.joints[0];
+        let JointKind::Spring {
+            rest_length,
+            stiffness,
+            ..
+        } = &joint.kind
+        else {
+            unreachable!()
+        };
+        let position = body.translation();
+        let displacement = (position - vector(joint.anchor_a)).length();
+        let mass = body.mass();
+        let translational = 0.5 * mass * body.linvel().length_squared();
+        let rotational =
+            0.5 * body.mass_properties().effective_angular_inertia() * body.angvel().powi(2);
+        let spring = 0.5 * stiffness * (displacement - rest_length).powi(2);
+        let gravitational = -mass * vector(scene.gravity).dot(position);
+        translational + rotational + spring + gravitational
+    }
+
+    fn spring_energy_drift(substeps: u32) -> f32 {
+        let mut scene = crate::examples::spring();
+        scene.substeps = substeps;
+        let JointKind::Spring { damping, .. } = &mut scene.joints[0].kind else {
+            unreachable!()
+        };
+        *damping = 0.0;
+        let mut physics = Physics::new(&scene);
+        let initial = spring_total_energy(&physics, &scene);
+        for _ in 0..600 {
+            physics.step(&mut scene, None);
+        }
+        (spring_total_energy(&physics, &scene) - initial).abs()
+    }
+
+    #[test]
+    fn substepping_reduces_spring_energy_drift() {
+        let baseline = spring_energy_drift(1);
+        let improved = spring_energy_drift(4);
+        assert!(
+            improved < baseline * 0.5,
+            "energy drift was {baseline} with one step and {improved} with four substeps"
+        );
     }
 
     #[test]

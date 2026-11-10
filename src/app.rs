@@ -1035,6 +1035,22 @@ impl SandboxApp {
                 ui.separator();
                 let previous = self.scene.clone();
                 let mut scene_changed = false;
+                ui.label("Physics accuracy");
+                ui.horizontal(|ui| {
+                    ui.label("Solver iterations");
+                    scene_changed |= ui
+                        .add(egui::DragValue::new(&mut self.scene.solver_iterations).range(1..=64))
+                        .on_hover_text("Refine contacts and constraints within each step")
+                        .changed();
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Physics substeps");
+                    scene_changed |= ui
+                        .add(egui::DragValue::new(&mut self.scene.substeps).range(1..=16))
+                        .on_hover_text("Divide each 120 Hz step into smaller integration intervals")
+                        .changed();
+                });
+                ui.separator();
                 {
                     let mut enabled = self.scene.kill_radius.is_some();
                     if ui.checkbox(&mut enabled, "Remove distant bodies").changed() {

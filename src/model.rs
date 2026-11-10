@@ -293,6 +293,10 @@ pub struct Scene {
     pub kill_radius: Option<f32>,
     #[serde(default)]
     pub camera: Option<CameraState>,
+    #[serde(default = "default_solver_iterations")]
+    pub solver_iterations: u32,
+    #[serde(default = "default_substeps")]
+    pub substeps: u32,
     pub bodies: Vec<Body>,
     #[serde(default)]
     pub joints: Vec<Joint>,
@@ -310,6 +314,14 @@ fn default_kill_radius() -> Option<f32> {
     Some(300.0)
 }
 
+fn default_solver_iterations() -> u32 {
+    4
+}
+
+fn default_substeps() -> u32 {
+    1
+}
+
 impl Default for Scene {
     fn default() -> Self {
         Self {
@@ -320,6 +332,8 @@ impl Default for Scene {
             sky_bottom: default_sky_bottom(),
             kill_radius: default_kill_radius(),
             camera: None,
+            solver_iterations: default_solver_iterations(),
+            substeps: default_substeps(),
             bodies: Vec::new(),
             joints: Vec::new(),
         }
@@ -384,6 +398,12 @@ impl Scene {
             .is_some_and(|radius| !radius.is_finite() || radius <= 0.0)
         {
             return Err("Kill radius must be positive and finite".into());
+        }
+        if !(1..=64).contains(&self.solver_iterations) {
+            return Err("Solver iterations must be between 1 and 64".into());
+        }
+        if !(1..=16).contains(&self.substeps) {
+            return Err("Physics substeps must be between 1 and 16".into());
         }
         for (index, body) in self.bodies.iter().enumerate() {
             body.validate()?;
@@ -751,6 +771,8 @@ mod tests {
         .unwrap();
         assert_eq!(legacy.kill_radius, Some(300.0));
         assert_eq!(legacy.camera, None);
+        assert_eq!(legacy.solver_iterations, 4);
+        assert_eq!(legacy.substeps, 1);
         assert_eq!(legacy.sky_top, [82, 164, 226, 255]);
         assert_eq!(legacy.sky_bottom, [190, 222, 242, 255]);
         legacy.validate().unwrap();
@@ -760,5 +782,15 @@ mod tests {
             ..Scene::default()
         };
         assert!(invalid.validate().is_err());
+        let invalid_iterations = Scene {
+            solver_iterations: 0,
+            ..Scene::default()
+        };
+        assert!(invalid_iterations.validate().is_err());
+        let invalid_substeps = Scene {
+            substeps: 0,
+            ..Scene::default()
+        };
+        assert!(invalid_substeps.validate().is_err());
     }
 }
