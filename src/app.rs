@@ -524,6 +524,7 @@ impl SandboxApp {
                 stiffness: 20.0,
                 damping: 1.0,
             },
+            Tool::Glue => JointKind::Fixed,
             _ => return,
         };
         self.record_edit();
@@ -542,6 +543,25 @@ impl SandboxApp {
         self.status = "Constraint created; select an attached body to tune or remove it".into();
     }
 
+    fn create_joint_at(&mut self, world: Vec2) {
+        if self.editing_blocked() {
+            return;
+        }
+        let Some(body) = self.scene.hit_test(world) else {
+            self.status = "Click a body to create an axle or glue joint".into();
+            return;
+        };
+        let underneath = self.scene.hit_test_excluding(world, body);
+        self.tool_state.joint_first = Some(Endpoint {
+            body: Some(body),
+            world,
+        });
+        self.finish_joint(Endpoint {
+            body: underneath,
+            world,
+        });
+    }
+
     fn handle_keyboard(&mut self, context: &egui::Context) {
         let input = context.input(|input| {
             (
@@ -553,6 +573,7 @@ impl SandboxApp {
                 input.key_pressed(Key::B),
                 input.key_pressed(Key::C),
                 input.key_pressed(Key::P),
+                input.key_pressed(Key::G),
                 input.key_pressed(Key::A),
                 input.key_pressed(Key::S),
                 input.modifiers.command,
@@ -589,8 +610,10 @@ impl SandboxApp {
         } else if input.7 {
             Some(Tool::Polygon)
         } else if input.8 {
+            Some(Tool::Glue)
+        } else if input.9 {
             Some(Tool::Axle)
-        } else if input.9 && !input.10 {
+        } else if input.10 && !input.11 {
             Some(Tool::Spring)
         } else {
             None
@@ -599,26 +622,26 @@ impl SandboxApp {
             self.tool = tool;
             self.tool_state.clear();
         }
-        if input.10 && input.11 {
+        if input.11 && input.12 {
             if context.input(|input| input.modifiers.shift) {
                 self.redo();
             } else {
                 self.undo();
             }
         }
-        if input.10 && input.12 {
+        if input.11 && input.13 {
             self.redo();
         }
-        if input.10 && input.13 {
+        if input.11 && input.14 {
             self.duplicate_selected();
         }
-        if input.10 && input.9 {
+        if input.11 && input.10 {
             self.save(false);
         }
-        if input.10 && input.14 {
+        if input.11 && input.15 {
             self.request_action(PendingAction::Open);
         }
-        if input.10 && input.15 {
+        if input.11 && input.16 {
             self.request_action(PendingAction::New);
         }
     }
@@ -845,7 +868,10 @@ impl SandboxApp {
         };
         let world = self.camera.screen_to_world(viewport, pointer);
         let snapped = self.snap(world);
-        if matches!(self.tool, Tool::Polygon | Tool::Axle | Tool::Spring) {
+        if matches!(
+            self.tool,
+            Tool::Polygon | Tool::Axle | Tool::Spring | Tool::Glue
+        ) {
             self.tool_state.current = Some(snapped);
         }
 
@@ -930,7 +956,12 @@ impl SandboxApp {
                     self.tool_state.polygon.push(snapped);
                 }
             }
-            Tool::Axle | Tool::Spring => {
+            Tool::Axle | Tool::Glue => {
+                if response.clicked() {
+                    self.create_joint_at(world);
+                }
+            }
+            Tool::Spring => {
                 if response.clicked() && !self.editing_blocked() {
                     let endpoint = Endpoint {
                         body: self.scene.hit_test(world),
@@ -1014,7 +1045,10 @@ impl SandboxApp {
                 ui.separator();
                 egui::Grid::new("shortcuts").num_columns(2).show(ui, |ui| {
                     for (key, action) in [
-                        ("V / B / C / P / A / S", "Select / Box / Circle / Polygon / Axle / Spring"),
+                        (
+                            "V / B / C / P / A / S / G",
+                            "Select / Box / Circle / Polygon / Axle / Spring / Glue",
+                        ),
                         ("Space", "Play or pause"),
                         ("Delete", "Delete selected body"),
                         ("Ctrl+D", "Duplicate selected body"),

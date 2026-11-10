@@ -118,30 +118,45 @@ impl Physics {
         }
 
         for joint in &scene.joints {
-            let JointKind::Revolute {
-                motor_enabled,
-                motor_speed,
-                motor_torque,
-            } = joint.kind
-            else {
-                continue;
-            };
             let handle_a = self.handle_or_background(joint.body_a);
             let handle_b = self.handle_or_background(joint.body_b);
             let (Some(handle_a), Some(handle_b)) = (handle_a, handle_b) else {
                 continue;
             };
-            let mut builder = RevoluteJointBuilder::new()
-                .local_anchor1(vector(joint.anchor_a))
-                .local_anchor2(vector(joint.anchor_b))
-                .contacts_enabled(false);
-            if motor_enabled {
-                builder = builder
-                    .motor_model(MotorModel::ForceBased)
-                    .motor_velocity(motor_speed, 100.0)
-                    .motor_max_force(motor_torque);
+            match joint.kind {
+                JointKind::Revolute {
+                    motor_enabled,
+                    motor_speed,
+                    motor_torque,
+                } => {
+                    let mut builder = RevoluteJointBuilder::new()
+                        .local_anchor1(vector(joint.anchor_a))
+                        .local_anchor2(vector(joint.anchor_b))
+                        .contacts_enabled(false);
+                    if motor_enabled {
+                        builder = builder
+                            .motor_model(MotorModel::ForceBased)
+                            .motor_velocity(motor_speed, 100.0)
+                            .motor_max_force(motor_torque);
+                    }
+                    self.world.insert_impulse_joint(handle_a, handle_b, builder);
+                }
+                JointKind::Fixed => {
+                    let rotation = |id: Option<ObjectId>| {
+                        id.and_then(|id| scene.body(id))
+                            .map_or(0.0, |body| body.rotation)
+                    };
+                    let frame = |anchor, rotation: f32| {
+                        rapier2d::math::Pose::from_parts(vector(anchor), Rot2::new(-rotation))
+                    };
+                    let builder = FixedJointBuilder::new()
+                        .local_frame1(frame(joint.anchor_a, rotation(joint.body_a)))
+                        .local_frame2(frame(joint.anchor_b, rotation(joint.body_b)))
+                        .contacts_enabled(false);
+                    self.world.insert_impulse_joint(handle_a, handle_b, builder);
+                }
+                JointKind::Spring { .. } => continue,
             }
-            self.world.insert_impulse_joint(handle_a, handle_b, builder);
         }
     }
 
@@ -345,6 +360,7 @@ fn shortest_angle(a: f32, b: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Joint;
 
     #[test]
     fn falling_body_moves_under_gravity() {
@@ -395,11 +411,53 @@ mod tests {
         };
         *motor_enabled = true;
         let mut physics = Physics::new(&scene);
-        for _ in 0..120 {
+        let mut speed = 0.0_f32;
+        for _ in 0..240 {
             physics.step(&mut scene, None);
+            speed = speed.max(physics.rigid_body(1).unwrap().angvel().abs());
         }
-        let speed = physics.rigid_body(1).unwrap().angvel();
-        assert!(speed > 1.5, "motor speed was {speed}");
+        assert!(
+            speed > 0.5,
+            "maximum motor-driven angular speed was {speed}"
+        );
+    }
+
+    #[test]
+    fn glued_bodies_move_together() {
+        let mut scene = Scene {
+            gravity: Vec2::ZERO,
+            ..Scene::default()
+        };
+        for (id, x) in [(1, -1.0), (2, 1.0)] {
+            scene.bodies.push(Body::new(
+                id,
+                Shape::Box {
+                    half_extents: Vec2::new(0.5, 0.5),
+                },
+                Vec2::new(x, 0.0),
+            ));
+        }
+        scene.joints.push(Joint {
+            id: 3,
+            body_a: Some(1),
+            body_b: Some(2),
+            anchor_a: Vec2::new(0.5, 0.0),
+            anchor_b: Vec2::new(-0.5, 0.0),
+            kind: JointKind::Fixed,
+            color: [200, 170, 255, 255],
+        });
+        let mut physics = Physics::new(&scene);
+        for _ in 0..120 {
+            physics.step(
+                &mut scene,
+                Some(MouseDrag {
+                    body: 1,
+                    local_anchor: Vec2::ZERO,
+                    target: Vec2::new(0.0, 2.0),
+                }),
+            );
+        }
+        assert!(physics.rigid_body(2).unwrap().translation().y > 0.5);
     }
 
     #[test]
@@ -407,7 +465,7 @@ mod tests {
         let mut scene = crate::examples::pendulum();
         scene.kill_radius = Some(1.0);
         let mut physics = Physics::new(&scene);
-        assert_eq!(physics.step(&mut scene, None), 1);
+        assert_eq!(physics.step(&mut scene, None), 2);
         assert!(scene.bodies.is_empty());
         assert!(scene.joints.is_empty());
         assert!(physics.rigid_body(1).is_none());

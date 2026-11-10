@@ -77,6 +77,22 @@ pub fn draw_scene(
             JointKind::Spring { .. } => {
                 draw_spring(painter, a, b, camera.pixels_per_meter, joint.color);
             }
+            JointKind::Fixed => {
+                let color = Color32::from_rgba_unmultiplied(
+                    joint.color[0],
+                    joint.color[1],
+                    joint.color[2],
+                    joint.color[3],
+                );
+                painter.line_segment([a, b], Stroke::new(4.0, color));
+                for endpoint in [a, b] {
+                    painter.rect_filled(
+                        Rect::from_center_size(endpoint, eframe::egui::vec2(8.0, 8.0)),
+                        2.0,
+                        color,
+                    );
+                }
+            }
         }
     }
 }

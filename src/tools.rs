@@ -8,17 +8,19 @@ pub enum Tool {
     Polygon,
     Axle,
     Spring,
+    Glue,
     Delete,
 }
 
 impl Tool {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Select,
         Self::Box,
         Self::Circle,
         Self::Polygon,
         Self::Axle,
         Self::Spring,
+        Self::Glue,
         Self::Delete,
     ];
 
@@ -30,6 +32,7 @@ impl Tool {
             Self::Polygon => "Polygon",
             Self::Axle => "Axle",
             Self::Spring => "Spring",
+            Self::Glue => "Glue",
             Self::Delete => "Delete",
         }
     }
@@ -42,6 +45,7 @@ impl Tool {
             Self::Polygon => "▲",
             Self::Axle => "⊙",
             Self::Spring => "∿",
+            Self::Glue => "▣",
             Self::Delete => "×",
         }
     }
@@ -54,6 +58,7 @@ impl Tool {
             Self::Polygon => [190, 150, 255],
             Self::Axle => [255, 205, 80],
             Self::Spring => [90, 225, 190],
+            Self::Glue => [200, 170, 255],
             Self::Delete => [255, 110, 120],
         }
     }
@@ -66,6 +71,7 @@ impl Tool {
             Self::Polygon => "P",
             Self::Axle => "A",
             Self::Spring => "S",
+            Self::Glue => "G",
             Self::Delete => "Del",
         }
     }
@@ -80,8 +86,11 @@ impl Tool {
             Self::Polygon => {
                 "Click vertices; double-click or press Enter to finish a convex polygon."
             }
-            Self::Axle => "Click two bodies, or a body and empty space, to place an axle.",
+            Self::Axle => {
+                "Click a body to attach an axle to the body underneath or the background."
+            }
             Self::Spring => "Click two bodies, or a body and empty space, to attach a spring.",
+            Self::Glue => "Click a body to glue it to the body underneath or the background.",
             Self::Delete => "Click an object to delete it and any attached joints.",
         }
     }

@@ -247,6 +247,7 @@ impl Body {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub enum JointKind {
+    Fixed,
     Revolute {
         motor_enabled: bool,
         motor_speed: f32,
@@ -341,6 +342,15 @@ impl Scene {
         self.bodies
             .iter()
             .rev()
+            .find(|body| body.contains(world))
+            .map(|body| body.id)
+    }
+
+    pub fn hit_test_excluding(&self, world: Vec2, excluded: ObjectId) -> Option<ObjectId> {
+        self.bodies
+            .iter()
+            .rev()
+            .filter(|body| body.id != excluded)
             .find(|body| body.contains(world))
             .map(|body| body.id)
     }
@@ -509,6 +519,23 @@ mod tests {
             Vec2::new(-0.005, 0.005),
         ])
         .unwrap();
+    }
+
+    #[test]
+    fn hit_test_reveals_the_body_underneath() {
+        let mut scene = Scene::default();
+        for id in [1, 2] {
+            scene.bodies.push(Body::new(
+                id,
+                Shape::Box {
+                    half_extents: Vec2::new(1.0, 1.0),
+                },
+                Vec2::ZERO,
+            ));
+        }
+        assert_eq!(scene.hit_test(Vec2::ZERO), Some(2));
+        assert_eq!(scene.hit_test_excluding(Vec2::ZERO, 2), Some(1));
+        assert_eq!(scene.hit_test_excluding(Vec2::ZERO, 1), Some(2));
     }
 
     #[test]

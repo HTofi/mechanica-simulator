@@ -75,10 +75,20 @@ pub fn stack() -> Scene {
 
 pub fn pendulum() -> Scene {
     let mut scene = named("Pendulum");
+    let mut rod = Body::new(
+        scene.next_id(),
+        Shape::Box {
+            half_extents: Vec2::new(0.12, 1.0),
+        },
+        Vec2::new(0.0, 4.0),
+    );
+    rod.color = [83, 156, 214, 255];
+    let rod_id = rod.id;
+    scene.bodies.push(rod);
     let mut ball = Body::new(
         scene.next_id(),
         Shape::Circle { radius: 0.45 },
-        Vec2::new(0.0, 3.0),
+        Vec2::new(0.0, 2.55),
     );
     ball.color = [224, 122, 95, 255];
     ball.friction = 0.1;
@@ -87,15 +97,24 @@ pub fn pendulum() -> Scene {
     scene.joints.push(Joint {
         id: scene.next_id(),
         body_a: None,
-        body_b: Some(ball_id),
+        body_b: Some(rod_id),
         anchor_a: Vec2::new(0.0, 5.0),
-        anchor_b: Vec2::new(0.0, 2.0),
+        anchor_b: Vec2::new(0.0, 1.0),
         kind: JointKind::Revolute {
             motor_enabled: false,
             motor_speed: 2.0,
             motor_torque: 10.0,
         },
         color: [0, 145, 155, 255],
+    });
+    scene.joints.push(Joint {
+        id: scene.next_id(),
+        body_a: Some(rod_id),
+        body_b: Some(ball_id),
+        anchor_a: Vec2::new(0.0, -1.0),
+        anchor_b: Vec2::new(0.0, 0.45),
+        kind: JointKind::Fixed,
+        color: [200, 170, 255, 255],
     });
     scene
 }
@@ -225,5 +244,17 @@ mod tests {
             ground.shape,
             Shape::Box { half_extents } if half_extents == Vec2::new(250.0, 250.0)
         ));
+        let scene = pendulum();
+        for joint in &scene.joints {
+            let world_a = joint
+                .body_a
+                .and_then(|id| scene.body(id))
+                .map_or(joint.anchor_a, |body| body.world_point(joint.anchor_a));
+            let world_b = joint
+                .body_b
+                .and_then(|id| scene.body(id))
+                .map_or(joint.anchor_b, |body| body.world_point(joint.anchor_b));
+            assert!(world_a.distance(world_b) < 0.00001);
+        }
     }
 }

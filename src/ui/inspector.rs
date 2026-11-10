@@ -227,7 +227,8 @@ pub fn show(
                                         DragValue::new(motor_torque)
                                             .speed(0.5)
                                             .range(0.0..=10000.0)
-                                            .prefix("Max torque "),
+                                            .prefix("Max torque ")
+                                            .suffix(" N·m"),
                                     )
                                     .changed();
                             }
@@ -254,7 +255,8 @@ pub fn show(
                                     DragValue::new(stiffness)
                                         .speed(0.5)
                                         .range(0.01..=100000.0)
-                                        .prefix("Stiffness "),
+                                        .prefix("Stiffness ")
+                                        .suffix(" N/m"),
                                 )
                                 .changed();
                             result.changed |= ui
@@ -262,9 +264,21 @@ pub fn show(
                                     DragValue::new(damping)
                                         .speed(0.05)
                                         .range(0.0..=10000.0)
-                                        .prefix("Damping "),
+                                        .prefix("Damping ")
+                                        .suffix(" N·s/m"),
                                 )
                                 .changed();
+                            ui.horizontal(|ui| {
+                                ui.label("Color");
+                                result.changed |= ui
+                                    .color_edit_button_srgba_unmultiplied(&mut joint.color)
+                                    .changed();
+                            });
+                        });
+                    }
+                    JointKind::Fixed => {
+                        ui.label(format!("Glue #{joint_id}"));
+                        ui.add_enabled_ui(!locked, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label("Color");
                                 result.changed |= ui
