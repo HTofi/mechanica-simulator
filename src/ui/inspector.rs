@@ -47,67 +47,73 @@ pub fn show(
                             .changed();
                     });
                 ui.end_row();
-                ui.add_enabled_ui(!locked, |ui| {
-                    ui.label("Position X / Y");
-                    ui.horizontal(|ui| {
-                        result.changed |= ui
-                            .add(
-                                DragValue::new(&mut body.position.x)
-                                    .speed(0.05)
-                                    .suffix(" m"),
-                            )
-                            .changed();
-                        result.changed |= ui
-                            .add(
-                                DragValue::new(&mut body.position.y)
-                                    .speed(0.05)
-                                    .suffix(" m"),
-                            )
-                            .changed();
-                    });
-                    ui.end_row();
-                    ui.label("Rotation");
-                    let mut degrees = body.rotation.to_degrees();
-                    if ui
-                        .add(DragValue::new(&mut degrees).speed(1.0).suffix("°"))
-                        .changed()
-                    {
-                        body.rotation = degrees.to_radians();
-                        result.changed = true;
-                    }
-                    ui.end_row();
-                    ui.label("Velocity X / Y");
-                    ui.horizontal(|ui| {
-                        result.changed |= ui
-                            .add(
-                                DragValue::new(&mut body.linear_velocity.x)
-                                    .speed(0.1)
-                                    .suffix(" m/s"),
-                            )
-                            .changed();
-                        result.changed |= ui
-                            .add(
-                                DragValue::new(&mut body.linear_velocity.y)
-                                    .speed(0.1)
-                                    .suffix(" m/s"),
-                            )
-                            .changed();
-                    });
-                    ui.end_row();
-                    ui.label("Angular velocity");
+                ui.label("Position X / Y");
+                ui.horizontal(|ui| {
                     result.changed |= ui
-                        .add(
+                        .add_enabled(
+                            !locked,
+                            DragValue::new(&mut body.position.x)
+                                .speed(0.05)
+                                .suffix(" m"),
+                        )
+                        .changed();
+                    result.changed |= ui
+                        .add_enabled(
+                            !locked,
+                            DragValue::new(&mut body.position.y)
+                                .speed(0.05)
+                                .suffix(" m"),
+                        )
+                        .changed();
+                });
+                ui.end_row();
+                ui.label("Rotation");
+                let mut degrees = body.rotation.to_degrees();
+                if ui
+                    .add_enabled(!locked, DragValue::new(&mut degrees).speed(1.0).suffix("°"))
+                    .changed()
+                {
+                    body.rotation = degrees.to_radians();
+                    result.changed = true;
+                }
+                ui.end_row();
+                ui.label("Velocity X / Y");
+                ui.horizontal(|ui| {
+                    result.changed |= ui
+                        .add_enabled(
+                            !locked,
+                            DragValue::new(&mut body.linear_velocity.x)
+                                .speed(0.1)
+                                .suffix(" m/s"),
+                        )
+                        .changed();
+                    result.changed |= ui
+                        .add_enabled(
+                            !locked,
+                            DragValue::new(&mut body.linear_velocity.y)
+                                .speed(0.1)
+                                .suffix(" m/s"),
+                        )
+                        .changed();
+                    if ui.button("Freeze").clicked() {
+                        result.freeze_body = Some(body.id);
+                    }
+                });
+                ui.end_row();
+                ui.label("Angular velocity");
+                ui.horizontal(|ui| {
+                    result.changed |= ui
+                        .add_enabled(
+                            !locked,
                             DragValue::new(&mut body.angular_velocity)
                                 .speed(0.1)
                                 .suffix(" rad/s"),
                         )
                         .changed();
-                    ui.end_row();
+                    if ui.button("Freeze").clicked() {
+                        result.freeze_body = Some(body.id);
+                    }
                 });
-                ui.label("Motion");
-                if ui.button("Freeze").clicked() {
-                    result.freeze_body = Some(body.id);
-                }
                 ui.end_row();
                 ui.label("Density");
                 result.changed |= ui
