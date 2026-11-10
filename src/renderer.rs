@@ -3,8 +3,8 @@ use crate::model::{Body, JointKind, ObjectId, Scene, Shape, Vec2};
 use crate::tools::{Tool, ToolState};
 use eframe::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape as EguiShape, Stroke, pos2};
 
-const GRID: Color32 = Color32::from_rgb(139, 184, 214);
-const AXIS: Color32 = Color32::from_rgb(91, 145, 184);
+const GRID: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 110);
+const AXIS: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 190);
 const SELECTED: Color32 = Color32::from_rgb(255, 145, 0);
 const PREVIEW: Color32 = Color32::from_rgb(0, 130, 145);
 
