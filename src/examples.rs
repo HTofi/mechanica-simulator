@@ -1,5 +1,22 @@
 use crate::model::{Body, BodyType, Joint, JointKind, Scene, Shape, Vec2};
 
+pub fn blank() -> Scene {
+    let mut scene = Scene::default();
+    let mut ground = Body::new(
+        scene.next_id(),
+        Shape::Box {
+            half_extents: Vec2::new(250.0, 250.0),
+        },
+        Vec2::new(0.0, -250.0),
+    );
+    ground.name = "Ground".into();
+    ground.body_type = BodyType::Static;
+    ground.color = [80, 160, 75, 255];
+    ground.friction = 0.8;
+    scene.bodies.push(ground);
+    scene
+}
+
 pub fn starter() -> Scene {
     let mut scene = named("Playground");
     add_ground(&mut scene, 8.0);
@@ -78,6 +95,7 @@ pub fn pendulum() -> Scene {
             motor_speed: 2.0,
             motor_torque: 10.0,
         },
+        color: [0, 145, 155, 255],
     });
     scene
 }
@@ -105,6 +123,7 @@ pub fn motorized_wheel() -> Scene {
             motor_speed: 3.0,
             motor_torque: 20.0,
         },
+        color: [0, 145, 155, 255],
     });
     scene
 }
@@ -132,6 +151,7 @@ pub fn spring() -> Scene {
             stiffness: 12.0,
             damping: 0.8,
         },
+        color: [0, 145, 155, 255],
     });
     scene
 }
@@ -186,6 +206,7 @@ mod tests {
     #[test]
     fn all_examples_are_valid() {
         for scene in [
+            blank(),
             starter(),
             stack(),
             pendulum(),
@@ -195,5 +216,14 @@ mod tests {
         ] {
             scene.validate().unwrap();
         }
+        let scene = blank();
+        let ground = &scene.bodies[0];
+        assert_eq!(ground.body_type, BodyType::Static);
+        assert_eq!(ground.color, [80, 160, 75, 255]);
+        assert_eq!(ground.position, Vec2::new(0.0, -250.0));
+        assert!(matches!(
+            ground.shape,
+            Shape::Box { half_extents } if half_extents == Vec2::new(250.0, 250.0)
+        ));
     }
 }

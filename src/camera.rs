@@ -40,9 +40,12 @@ impl Camera {
         );
     }
 
-    pub fn zoom_at(&mut self, viewport: Rect, screen: Pos2, factor: f32) {
+    pub fn zoom_at(&mut self, viewport: Rect, screen: Pos2, factor: f32, kill_radius: Option<f32>) {
+        let minimum = kill_radius.map_or(5.0, |radius| {
+            (viewport.width().min(viewport.height()) * 0.85 / (2.0 * radius)).min(5000.0)
+        });
         let before = self.screen_to_world(viewport, screen);
-        self.pixels_per_meter = (self.pixels_per_meter * factor).clamp(5.0, 500.0);
+        self.pixels_per_meter = (self.pixels_per_meter * factor).clamp(minimum, 5000.0);
         let after = self.screen_to_world(viewport, screen);
         self.center += before - after;
     }
@@ -72,5 +75,18 @@ mod tests {
         };
         camera.pan_pixels(eframe::egui::vec2(100.0, -40.0));
         assert_eq!(camera.center, Vec2::new(-2.0, -0.8));
+    }
+
+    #[test]
+    fn zoom_limits_fit_kill_radius_and_show_detail() {
+        let viewport = Rect::from_min_size(Pos2::ZERO, eframe::egui::vec2(800.0, 600.0));
+        let mut camera = Camera::default();
+        camera.zoom_at(viewport, viewport.center(), 0.0001, Some(300.0));
+        assert!((camera.pixels_per_meter - 0.85).abs() < 0.0001);
+        assert!(600.0 * camera.pixels_per_meter <= 600.0 * 0.85 + 0.0001);
+        camera.zoom_at(viewport, viewport.center(), 10000.0, None);
+        assert_eq!(camera.pixels_per_meter, 5000.0);
+        camera.zoom_at(viewport, viewport.center(), 0.0001, None);
+        assert_eq!(camera.pixels_per_meter, 5.0);
     }
 }

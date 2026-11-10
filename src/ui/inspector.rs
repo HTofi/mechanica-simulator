@@ -265,6 +265,12 @@ pub fn show(
                                         .prefix("Damping "),
                                 )
                                 .changed();
+                            ui.horizontal(|ui| {
+                                ui.label("Color");
+                                result.changed |= ui
+                                    .color_edit_button_srgba_unmultiplied(&mut joint.color)
+                                    .changed();
+                            });
                         });
                     }
                 }

@@ -1,7 +1,7 @@
 use crate::camera::Camera;
 use crate::commands::History;
 use crate::examples;
-use crate::model::{Body, BodyType, Joint, JointKind, ObjectId, Scene, Shape, Vec2, signed_area};
+use crate::model::{Body, Joint, JointKind, ObjectId, Scene, Shape, Vec2, signed_area};
 use crate::physics::{MouseDrag, Physics, SimulationClock};
 use crate::renderer;
 use crate::scene_io;
@@ -186,7 +186,7 @@ impl SandboxApp {
 
     fn perform_action(&mut self, action: PendingAction) {
         match action {
-            PendingAction::New => self.set_scene(Scene::default()),
+            PendingAction::New => self.set_scene(examples::blank()),
             PendingAction::Open => self.open_dialog(),
             PendingAction::Replace(scene) => self.set_scene(scene),
             PendingAction::Quit => std::process::exit(0),
@@ -395,7 +395,7 @@ impl SandboxApp {
         }
     }
 
-    fn fresh_body_color(&self) -> [u8; 4] {
+    fn fresh_color(&self) -> [u8; 4] {
         const PALETTE: [[u8; 3]; 12] = [
             [235, 110, 90],
             [244, 158, 66],
@@ -417,6 +417,10 @@ impl SandboxApp {
                     body.color[0] == color[0]
                         && body.color[1] == color[1]
                         && body.color[2] == color[2]
+                }) && !self.scene.joints.iter().any(|joint| {
+                    joint.color[0] == color[0]
+                        && joint.color[1] == color[1]
+                        && joint.color[2] == color[2]
                 })
             })
             .collect();
@@ -451,7 +455,7 @@ impl SandboxApp {
         self.record_edit();
         let id = self.scene.next_id();
         let mut body = Body::new(id, shape, center);
-        body.color = self.fresh_body_color();
+        body.color = self.fresh_color();
         self.scene.bodies.push(body);
         self.selected = Some(id);
         self.tool_state.clear();
@@ -461,7 +465,7 @@ impl SandboxApp {
 
     fn finish_drag_shape(&mut self, start: Vec2, end: Vec2, square: bool) {
         let id = self.scene.next_id();
-        let (shape, position, rotation, body_type) = match self.tool {
+        let (shape, position) = match self.tool {
             Tool::Box => {
                 let mut delta = end - start;
                 if square {
@@ -469,48 +473,20 @@ impl SandboxApp {
                     delta.x = size * if delta.x < 0.0 { -1.0 } else { 1.0 };
                     delta.y = size * if delta.y < 0.0 { -1.0 } else { 1.0 };
                 }
-                let half = Vec2::new(delta.x.abs().max(0.1) / 2.0, delta.y.abs().max(0.1) / 2.0);
-                (
-                    Shape::Box { half_extents: half },
-                    start + delta * 0.5,
-                    0.0,
-                    BodyType::Dynamic,
-                )
+                let half = Vec2::new(delta.x.abs().max(0.01) / 2.0, delta.y.abs().max(0.01) / 2.0);
+                (Shape::Box { half_extents: half }, start + delta * 0.5)
             }
             Tool::Circle => (
                 Shape::Circle {
-                    radius: start.distance(end).max(0.1),
+                    radius: start.distance(end).max(0.005),
                 },
                 start,
-                0.0,
-                BodyType::Dynamic,
             ),
-            Tool::Plane => {
-                let delta = end - start;
-                if delta.length() < 0.1 {
-                    self.status = "Drag farther to create a ground segment".into();
-                    return;
-                }
-                (
-                    Shape::Box {
-                        half_extents: Vec2::new(delta.length() / 2.0, 0.08),
-                    },
-                    start + delta * 0.5,
-                    delta.y.atan2(delta.x),
-                    BodyType::Static,
-                )
-            }
             _ => return,
         };
         self.record_edit();
         let mut body = Body::new(id, shape, position);
-        body.rotation = rotation;
-        body.body_type = body_type;
-        body.color = self.fresh_body_color();
-        if body_type == BodyType::Static {
-            body.friction = 0.8;
-            body.name = format!("Ground {id}");
-        }
+        body.color = self.fresh_color();
         self.scene.bodies.push(body);
         self.selected = Some(id);
         self.rebuild_after_edit();
@@ -558,6 +534,7 @@ impl SandboxApp {
             anchor_a,
             anchor_b,
             kind,
+            color: self.fresh_color(),
         });
         self.selected = first.body.or(second.body);
         self.tool_state.clear();
@@ -576,7 +553,6 @@ impl SandboxApp {
                 input.key_pressed(Key::B),
                 input.key_pressed(Key::C),
                 input.key_pressed(Key::P),
-                input.key_pressed(Key::G),
                 input.key_pressed(Key::A),
                 input.key_pressed(Key::S),
                 input.modifiers.command,
@@ -613,10 +589,8 @@ impl SandboxApp {
         } else if input.7 {
             Some(Tool::Polygon)
         } else if input.8 {
-            Some(Tool::Plane)
-        } else if input.9 {
             Some(Tool::Axle)
-        } else if input.10 && !input.11 {
+        } else if input.9 && !input.10 {
             Some(Tool::Spring)
         } else {
             None
@@ -625,26 +599,26 @@ impl SandboxApp {
             self.tool = tool;
             self.tool_state.clear();
         }
-        if input.11 && input.12 {
+        if input.10 && input.11 {
             if context.input(|input| input.modifiers.shift) {
                 self.redo();
             } else {
                 self.undo();
             }
         }
-        if input.11 && input.13 {
+        if input.10 && input.12 {
             self.redo();
         }
-        if input.11 && input.14 {
+        if input.10 && input.13 {
             self.duplicate_selected();
         }
-        if input.11 && input.10 {
+        if input.10 && input.9 {
             self.save(false);
         }
-        if input.11 && input.15 {
+        if input.10 && input.14 {
             self.request_action(PendingAction::Open);
         }
-        if input.11 && input.16 {
+        if input.10 && input.15 {
             self.request_action(PendingAction::New);
         }
     }
@@ -851,8 +825,12 @@ impl SandboxApp {
             if scroll.abs() > 0.0
                 && let Some(pointer) = pointer.filter(|point| viewport.contains(*point))
             {
-                self.camera
-                    .zoom_at(viewport, pointer, (scroll * 0.0015).exp());
+                self.camera.zoom_at(
+                    viewport,
+                    pointer,
+                    (scroll * 0.0015).exp(),
+                    self.scene.kill_radius,
+                );
             }
         }
         let panning = response.dragged_by(PointerButton::Secondary);
@@ -872,7 +850,7 @@ impl SandboxApp {
         }
 
         match self.tool {
-            Tool::Box | Tool::Circle | Tool::Plane => {
+            Tool::Box | Tool::Circle => {
                 if response.drag_started_by(PointerButton::Primary) && !self.editing_blocked() {
                     self.tool_state.start = Some(snapped);
                     self.tool_state.current = Some(snapped);
@@ -993,7 +971,7 @@ impl SandboxApp {
                 ui.add_enabled_ui(!self.running, |ui| {
                     let mut enabled = self.scene.kill_radius.is_some();
                     if ui.checkbox(&mut enabled, "Remove distant bodies").changed() {
-                        self.scene.kill_radius = enabled.then_some(100.0);
+                        self.scene.kill_radius = enabled.then_some(300.0);
                         scene_changed = true;
                     }
                     if let Some(radius) = &mut self.scene.kill_radius {
@@ -1028,7 +1006,7 @@ impl SandboxApp {
             .default_width(470.0)
             .show(context, |ui| {
                 ui.heading("Make your first experiment");
-                ui.label("1. Choose Box, Circle, Polygon, or Ground and draw on the canvas.");
+                ui.label("1. Choose Box, Circle, or Polygon and draw on the canvas.");
                 ui.label("2. Press Play or Space. Drag a moving body to apply a spring-like force.");
                 ui.label("3. Pause to edit the current setup; Play resumes from your changes.");
                 ui.label("4. Undo and redo move through edits and paused simulation states.");
@@ -1036,7 +1014,7 @@ impl SandboxApp {
                 ui.separator();
                 egui::Grid::new("shortcuts").num_columns(2).show(ui, |ui| {
                     for (key, action) in [
-                        ("V / B / C / P / G / A / S", "Select / Box / Circle / Polygon / Ground / Axle / Spring"),
+                        ("V / B / C / P / A / S", "Select / Box / Circle / Polygon / Axle / Spring"),
                         ("Space", "Play or pause"),
                         ("Delete", "Delete selected body"),
                         ("Ctrl+D", "Duplicate selected body"),

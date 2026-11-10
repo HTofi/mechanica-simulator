@@ -153,7 +153,7 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Body, Shape, Vec2};
+    use crate::model::{Body, Joint, JointKind, Shape, Vec2};
 
     #[test]
     fn scene_round_trip() {
@@ -167,6 +167,19 @@ mod tests {
             Shape::Circle { radius: 1.0 },
             Vec2::new(2.0, 3.0),
         ));
+        scene.joints.push(Joint {
+            id: 8,
+            body_a: None,
+            body_b: Some(7),
+            anchor_a: Vec2::new(0.0, 5.0),
+            anchor_b: Vec2::ZERO,
+            kind: JointKind::Spring {
+                rest_length: 3.0,
+                stiffness: 12.0,
+                damping: 0.8,
+            },
+            color: [220, 80, 140, 255],
+        });
         let path = std::env::temp_dir().join(format!(
             "physics-sandbox-test-{}-{}.json",
             std::process::id(),

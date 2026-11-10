@@ -126,14 +126,16 @@ impl Shape {
 
     pub fn validate(&self) -> Result<(), String> {
         match self {
-            Self::Circle { radius } if radius.is_finite() && *radius >= 0.02 => Ok(()),
-            Self::Circle { .. } => Err("Circle radius must be at least 0.02 m".into()),
+            Self::Circle { radius } if radius.is_finite() && *radius >= 0.005 => Ok(()),
+            Self::Circle { .. } => Err("Circle radius must be at least 0.005 m".into()),
             Self::Box { half_extents }
-                if half_extents.is_finite() && half_extents.x >= 0.01 && half_extents.y >= 0.01 =>
+                if half_extents.is_finite()
+                    && half_extents.x >= 0.005
+                    && half_extents.y >= 0.005 =>
             {
                 Ok(())
             }
-            Self::Box { .. } => Err("Box sides must be at least 0.02 m".into()),
+            Self::Box { .. } => Err("Box sides must be at least 0.01 m".into()),
             Self::Polygon { vertices } => validate_polygon(vertices),
         }
     }
@@ -265,6 +267,12 @@ pub struct Joint {
     pub anchor_a: Vec2,
     pub anchor_b: Vec2,
     pub kind: JointKind,
+    #[serde(default = "default_joint_color")]
+    pub color: [u8; 4],
+}
+
+fn default_joint_color() -> [u8; 4] {
+    [0, 145, 155, 255]
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -292,7 +300,7 @@ fn default_sky_bottom() -> [u8; 4] {
 }
 
 fn default_kill_radius() -> Option<f32> {
-    Some(100.0)
+    Some(300.0)
 }
 
 impl Default for Scene {
@@ -429,7 +437,7 @@ pub fn validate_polygon(vertices: &[Vec2]) -> Result<(), String> {
     if vertices.iter().any(|point| !point.is_finite()) {
         return Err("Polygon vertices must be finite".into());
     }
-    if signed_area(vertices).abs() < 0.0004 {
+    if signed_area(vertices).abs() < 0.0001 {
         return Err("Polygon area is too small".into());
     }
     let mut sign = 0.0_f32;
@@ -487,12 +495,29 @@ mod tests {
     }
 
     #[test]
+    fn centimeter_shapes_are_supported() {
+        Shape::Circle { radius: 0.005 }.validate().unwrap();
+        Shape::Box {
+            half_extents: Vec2::new(0.005, 0.005),
+        }
+        .validate()
+        .unwrap();
+        validate_polygon(&[
+            Vec2::new(-0.005, -0.005),
+            Vec2::new(0.005, -0.005),
+            Vec2::new(0.005, 0.005),
+            Vec2::new(-0.005, 0.005),
+        ])
+        .unwrap();
+    }
+
+    #[test]
     fn scene_environment_is_validated_and_backward_compatible() {
         let legacy: Scene = serde_json::from_str(
             r#"{"version":1,"name":"Legacy","gravity":{"x":0.0,"y":-9.81},"bodies":[]}"#,
         )
         .unwrap();
-        assert_eq!(legacy.kill_radius, Some(100.0));
+        assert_eq!(legacy.kill_radius, Some(300.0));
         assert_eq!(legacy.sky_top, [82, 164, 226, 255]);
         assert_eq!(legacy.sky_bottom, [190, 222, 242, 255]);
         legacy.validate().unwrap();

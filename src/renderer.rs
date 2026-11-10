@@ -75,7 +75,7 @@ pub fn draw_scene(
                 painter.circle_stroke(a, 6.0, Stroke::new(2.0, SELECTED));
             }
             JointKind::Spring { .. } => {
-                draw_spring(painter, a, b, camera.pixels_per_meter);
+                draw_spring(painter, a, b, camera.pixels_per_meter, joint.color);
             }
         }
     }
@@ -110,9 +110,6 @@ pub fn draw_tool_preview(
                     Color32::from_rgba_unmultiplied(125, 211, 192, 35),
                     stroke,
                 );
-            }
-            Tool::Plane => {
-                painter.line_segment([a, b], Stroke::new(5.0, PREVIEW));
             }
             _ => {}
         }
@@ -194,7 +191,7 @@ fn draw_polygon(
     painter.add(EguiShape::convex_polygon(points, color, stroke));
 }
 
-fn draw_spring(painter: &Painter, a: Pos2, b: Pos2, pixels_per_meter: f32) {
+fn draw_spring(painter: &Painter, a: Pos2, b: Pos2, pixels_per_meter: f32, color: [u8; 4]) {
     let delta = b - a;
     let length = delta.length();
     if length < 1.0 {
@@ -202,9 +199,9 @@ fn draw_spring(painter: &Painter, a: Pos2, b: Pos2, pixels_per_meter: f32) {
     }
     let direction = delta / length;
     let normal = Pos2::new(-direction.y, direction.x).to_vec2();
-    let thickness = (pixels_per_meter * 0.05).clamp(2.5, 7.0);
-    let amplitude = (pixels_per_meter * 0.12)
-        .clamp(4.0, 12.0)
+    let thickness = (pixels_per_meter * 0.05).clamp(4.0, 7.0);
+    let amplitude = (pixels_per_meter * 0.16)
+        .clamp(6.0, 16.0)
         .min(length * 0.16);
     let coil_spacing = (pixels_per_meter * 0.22).clamp(11.0, 26.0);
     let coils = (length / coil_spacing).round().clamp(4.0, 24.0) as usize;
@@ -216,8 +213,9 @@ fn draw_spring(painter: &Painter, a: Pos2, b: Pos2, pixels_per_meter: f32) {
         points.push(a + delta * amount + normal * side * amplitude);
     }
     points.push(b);
-    let outline = Color32::from_rgb(20, 55, 65);
-    let wire = Color32::from_rgb(0, 145, 155);
+    let wire = Color32::from_rgba_unmultiplied(color[0], color[1], color[2], color[3]);
+    let outline =
+        Color32::from_rgba_unmultiplied(wire.r() / 3, wire.g() / 3, wire.b() / 3, wire.a());
     painter.add(EguiShape::line(
         points.clone(),
         Stroke::new(thickness + 2.0, outline),
