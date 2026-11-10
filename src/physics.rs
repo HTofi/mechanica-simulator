@@ -76,7 +76,7 @@ impl Physics {
             let length_unit = smallest_length.max(0.001);
             parameters.length_unit = length_unit;
             parameters.normalized_max_linear_velocity = 400.0 / length_unit;
-            parameters.normalized_max_corrective_velocity = 3.0 / length_unit;
+            parameters.normalized_max_corrective_velocity = 0.2 / length_unit;
             parameters.normalized_allowed_linear_error = 0.0001;
             parameters.num_solver_iterations = 16;
             parameters.num_internal_pgs_iterations = 4;
@@ -450,6 +450,49 @@ mod tests {
         assert!(
             large_bottom >= small_top - 0.001,
             "large box bottom {large_bottom} overlaps small box top {small_top}"
+        );
+    }
+
+    #[test]
+    fn dropping_large_box_onto_small_box_does_not_add_energy() {
+        let mut scene = Scene::default();
+        let mut ground = Body::new(
+            1,
+            Shape::Box {
+                half_extents: Vec2::new(1.0, 0.1),
+            },
+            Vec2::new(0.0, -0.1),
+        );
+        ground.body_type = BodyType::Static;
+        scene.bodies.push(ground);
+        let mut small = Body::new(
+            2,
+            Shape::Box {
+                half_extents: Vec2::new(0.005, 0.005),
+            },
+            Vec2::new(0.0, 0.005),
+        );
+        small.density = 100.0;
+        scene.bodies.push(small);
+        let mut large = Body::new(
+            3,
+            Shape::Box {
+                half_extents: Vec2::new(0.5, 0.2),
+            },
+            Vec2::new(0.0, 1.0),
+        );
+        large.density = 100.0;
+        scene.bodies.push(large);
+        let mut physics = Physics::new(&scene);
+        let mut max_upward_speed = 0.0_f32;
+        for _ in 0..600 {
+            physics.step(&mut scene, None);
+            max_upward_speed = max_upward_speed.max(physics.rigid_body(3).unwrap().linvel().y);
+        }
+        assert!(physics.rigid_body(3).unwrap().translation().x.abs() < 0.1);
+        assert!(
+            max_upward_speed < 1.0,
+            "large box rebounded at {max_upward_speed} m/s"
         );
     }
 

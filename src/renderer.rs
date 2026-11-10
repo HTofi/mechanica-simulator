@@ -243,27 +243,37 @@ fn draw_grid(painter: &Painter, viewport: Rect, camera: Camera) {
     let mut x = start_x;
     while x <= top_left.x + spacing {
         let screen_x = camera.world_to_screen(viewport, Vec2::new(x, 0.0)).x;
-        painter.line_segment(
+        grid_line(
+            painter,
             [
                 Pos2::new(screen_x, viewport.top()),
                 Pos2::new(screen_x, viewport.bottom()),
             ],
-            Stroke::new(1.0, if x.abs() < spacing * 0.1 { AXIS } else { GRID }),
+            if x.abs() < spacing * 0.1 { AXIS } else { GRID },
         );
         x += spacing;
     }
     let mut y = start_y;
     while y <= bottom_right.y + spacing {
         let screen_y = camera.world_to_screen(viewport, Vec2::new(0.0, y)).y;
-        painter.line_segment(
+        grid_line(
+            painter,
             [
                 Pos2::new(viewport.left(), screen_y),
                 Pos2::new(viewport.right(), screen_y),
             ],
-            Stroke::new(1.0, if y.abs() < spacing * 0.1 { AXIS } else { GRID }),
+            if y.abs() < spacing * 0.1 { AXIS } else { GRID },
         );
         y += spacing;
     }
+}
+
+fn grid_line(painter: &Painter, points: [Pos2; 2], color: Color32) {
+    painter.line_segment(
+        points,
+        Stroke::new(2.5, Color32::from_rgba_unmultiplied(25, 55, 75, 90)),
+    );
+    painter.line_segment(points, Stroke::new(1.0, color));
 }
 
 fn nice_length(target: f32) -> f32 {
