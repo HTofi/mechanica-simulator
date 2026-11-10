@@ -780,17 +780,12 @@ impl SandboxApp {
         renderer::draw_background(
             &painter,
             viewport,
+            self.camera,
+            self.show_grid,
             self.scene.sky_top,
             self.scene.sky_bottom,
         );
-        renderer::draw_scene(
-            &painter,
-            viewport,
-            self.camera,
-            &self.scene,
-            self.selected,
-            self.show_grid,
-        );
+        renderer::draw_scene(&painter, viewport, self.camera, &self.scene, self.selected);
         renderer::draw_tool_preview(&painter, viewport, self.camera, self.tool, &self.tool_state);
         renderer::draw_scale_indicator(
             &painter,

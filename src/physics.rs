@@ -76,14 +76,8 @@ impl Physics {
             let length_unit = smallest_length.max(0.001);
             parameters.length_unit = length_unit;
             parameters.normalized_max_linear_velocity = 400.0 / length_unit;
-            parameters.normalized_max_corrective_velocity = 0.2 / length_unit;
+            parameters.normalized_max_corrective_velocity = 3.0 / length_unit;
             parameters.normalized_allowed_linear_error = 0.0001;
-            parameters.num_solver_iterations = 16;
-            parameters.num_internal_pgs_iterations = 4;
-            parameters.num_internal_stabilization_iterations = 4;
-            parameters.contact_softness = SpringCoefficients::new(1.0e6, 1.0);
-            parameters.static_contact_softness = SpringCoefficients::new(1.0e6, 1.0);
-            parameters.contact_recycling = false;
         }
     }
 
@@ -121,6 +115,7 @@ impl Physics {
                 .rotation(body.rotation)
                 .linvel(vector(body.linear_velocity))
                 .angvel(body.angular_velocity)
+                .dominance_group(if body.shape.area().sqrt() < 0.1 { 1 } else { 0 })
                 .ccd_enabled(body.ccd)
                 .build();
             let Some(collider) = collider(body) else {
@@ -485,14 +480,23 @@ mod tests {
         scene.bodies.push(large);
         let mut physics = Physics::new(&scene);
         let mut max_upward_speed = 0.0_f32;
-        for _ in 0..600 {
+        let mut late_speed = 0.0_f32;
+        for step in 0..600 {
             physics.step(&mut scene, None);
-            max_upward_speed = max_upward_speed.max(physics.rigid_body(3).unwrap().linvel().y);
+            let velocity = physics.rigid_body(3).unwrap().linvel();
+            max_upward_speed = max_upward_speed.max(velocity.y);
+            if step >= 240 {
+                late_speed = late_speed.max(velocity.length());
+            }
         }
         assert!(physics.rigid_body(3).unwrap().translation().x.abs() < 0.1);
         assert!(
             max_upward_speed < 1.0,
             "large box rebounded at {max_upward_speed} m/s"
+        );
+        assert!(
+            late_speed < 0.2,
+            "large box was still moving at {late_speed} m/s long after impact"
         );
     }
 
