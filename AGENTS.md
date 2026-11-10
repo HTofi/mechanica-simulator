@@ -25,6 +25,7 @@ Deferred: fluids, optics/lasers, scripting, online sharing, mobile support, rope
 - `src/model.rs`: bodies, shapes, joints, scene validation
 - `src/commands.rs`: undo/redo history
 - `src/physics.rs`: Rapier synchronization, springs, mouse forces, fixed-step clock
+- `src/plotting.rs`: scheduled object samples, derivatives, energy, bounded history, CSV output
 - `src/camera.rs`: pan/zoom and world/screen transforms
 - `src/renderer.rs`: grid, bodies, joints, tool previews
 - `src/tools.rs`: tool state and geometry helpers
@@ -69,7 +70,8 @@ Verify the complete workflow: create every shape, play/pause/step/reset, edit af
 - [x] Fixed persistent off-center-force torque by clearing Rapier torques every step; regression test covers mouse release.
 - [x] Stabilized mouse dragging with mass/inertia-aware spring coefficients; regression test covers an off-center grab in the 500-body stress scene, and the user confirmed the fix.
 - [x] Visual refresh: customizable-color controls, colorful icons, random body colors, circle markers, animated inspector, configurable two-color sky, metric scale indicator, and zoom-scaled outlined springs.
-- [x] Thirty-four unit tests, warning-free Clippy, optimized release, and Linux launcher.
+- [x] Forty unit tests, warning-free Clippy, optimized release, and Linux launcher.
+- [x] Live per-object floating plots with compatible multi-series quantities and CSV export.
 - [x] Live shape/constraint creation, duplication, deletion, and property editing during playback, plus immediate Freeze.
 - [x] Per-scene camera position/zoom persistence and compact below-row Freeze buttons.
 - [x] Simple concave polygons with exact convex-part physics, triangulated rendering, and notch-aware hit testing.
@@ -101,6 +103,8 @@ File → New and every grounded example use the same static 500 m green square w
 
 `rebuild_after_edit` synchronizes with interpolation 1.0 before rebuilding only while running, then leaves playback and the clock intact. All inspector properties except position, rotation, linear velocity, and angular velocity remain editable during playback; those four fields are paused-only. Each motion editor uses `add_enabled` individually so every attribute retains its own inspector Grid row; wrapping multiple rows in `add_enabled_ui` incorrectly collapsed them onto one line. Each Freeze button has a separate row directly below its corresponding velocity editor to conserve horizontal space. Freeze records an edit, zeroes both scene and Rapier velocities through `Physics::freeze_body`, and rebuilds so synchronization cannot restore old motion. Shape and constraint tools, duplication, deletion, and kill-radius editing work in either state. Deletion clears attached joints and any drag or unfinished constraint referencing the removed body. Undo/redo is still paused-only.
 
-Latest verification: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, all 34 tests, and `cargo build --release` pass after making Select/Drag act on the initial primary-button press. Selection and drag anchoring no longer wait for pointer movement or release, and click-without-drag release cleanup is handled explicitly. Native Wayland startup passes; the actual pointer feel still needs manual confirmation. The stress benchmark measured 0.100 ms/step (60.06 ms for 600 steps). This is physics-only cost, not a GUI frame-rate measurement; timing variation remains machine/load dependent.
+Plotting is session-local and opens per-object floating windows from the inspector. `plotting.rs` samples actual non-interpolated Rapier state on a schedule (10 points/s default, 1–120 adjustable) and caches linear/angular acceleration from previous/current fixed-step velocities. Samples include position, velocity, acceleration, unwrapped rotation, angular velocity/acceleration, and translational/rotational kinetic energy using Rapier mass/effective inertia, including concave compounds. History is limited to 60 seconds and 7,200 samples. Live rebuilds preserve sessions; Reset clears and recaptures, scene replacement closes all, and deletion/culling closes the affected session. `ui/plot.rs` renders custom egui axes/grid/legend and permits only same-unit series together, including vector components/magnitude and both energy terms. CSV uses the existing native dialog and exports all retained attributes with units; initial unavailable derivatives are blank.
+
+Latest verification: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, all 40 tests, and `cargo build --release` pass after adding plotting. Tests cover scheduled rates, fixed-step derivatives, rotation unwrapping, bounded history, circle/polygon energy, real physics sampling without paused duplicates, and CSV files. Native Wayland startup passes. Live plot appearance, component toggles, frequency changes, window resizing, lifecycle cleanup, and CSV reopening still need manual GUI confirmation. The stress benchmark measured 0.102 ms/step (61.40 ms for 600 steps). This is physics-only cost, not a GUI frame-rate measurement; timing variation remains machine/load dependent.
 
 Run the release directly with `WINIT_UNIX_BACKEND=wayland ./target/release/physics-sandbox`, or measure the same stress scene with `./target/release/physics-sandbox --benchmark`. Full GUI pointer interactions still require a manual pass; do not describe that as covered by the headless tests.

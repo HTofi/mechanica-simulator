@@ -6,6 +6,7 @@ pub struct InspectorResult {
     pub changed: bool,
     pub delete_joint: Option<ObjectId>,
     pub freeze_body: Option<ObjectId>,
+    pub plot_body: Option<ObjectId>,
 }
 
 pub fn show(
@@ -156,6 +157,9 @@ pub fn show(
             });
         });
         ui.add_space(8.0);
+        if ui.button("Plot attributes").clicked() {
+            result.plot_body = Some(body.id);
+        }
         ui.label(format!("Estimated mass: {:.2} kg", body.mass()));
         ui.label(format!("Speed: {:.2} m/s", body.linear_velocity.length()));
     } else {

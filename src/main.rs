@@ -4,6 +4,7 @@ mod commands;
 mod examples;
 mod model;
 mod physics;
+mod plotting;
 mod renderer;
 mod scene_io;
 mod tools;

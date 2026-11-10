@@ -5,14 +5,16 @@ use crate::model::{
     Body, Joint, JointKind, ObjectId, Scene, Shape, Vec2, polygon_centroid, signed_area,
 };
 use crate::physics::{MouseDrag, Physics, SimulationClock};
+use crate::plotting::{self, PlotSession};
 use crate::renderer;
 use crate::scene_io;
 use crate::tools::{Endpoint, Tool, ToolState};
-use crate::ui::inspector;
+use crate::ui::{inspector, plot};
 use eframe::egui::{
     self, Align, Color32, ComboBox, Key, Layout, PointerButton, Pos2, Rect, RichText, Sense, Ui,
     ViewportCommand,
 };
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -35,6 +37,7 @@ pub struct SandboxApp {
     scene: Scene,
     physics: Physics,
     history: History,
+    plots: HashMap<ObjectId, PlotSession>,
     camera: Camera,
     tool: Tool,
     tool_state: ToolState,
@@ -79,6 +82,7 @@ impl SandboxApp {
             scene,
             physics,
             history: History::default(),
+            plots: HashMap::new(),
             camera,
             tool: Tool::Select,
             tool_state: ToolState::default(),
@@ -171,6 +175,7 @@ impl SandboxApp {
         self.scene = scene;
         self.physics = Physics::new(&self.scene);
         self.history.clear();
+        self.plots.clear();
         self.selected = None;
         self.drag = None;
         self.experiment = None;
@@ -274,6 +279,10 @@ impl SandboxApp {
         self.drag = None;
         self.tool_state.clear();
         self.clock.reset();
+        for session in self.plots.values_mut() {
+            session.clear(0.0);
+        }
+        plotting::record_plots(&mut self.plots, &self.physics, 0.0);
         self.status = "Returned to the original experiment setup".into();
     }
 
@@ -287,6 +296,8 @@ impl SandboxApp {
         self.running = false;
         self.drag = None;
         let removed = self.physics.step(&mut self.scene, None);
+        let time = self.clock.simulation_time + f64::from(crate::physics::FIXED_DT);
+        plotting::record_plots(&mut self.plots, &self.physics, time);
         self.physics.sync_scene(&mut self.scene, 1.0);
         self.clock.stepped();
         self.finish_culling(removed);
@@ -309,6 +320,7 @@ impl SandboxApp {
         {
             self.drag = None;
         }
+        self.plots.retain(|id, _| self.scene.body(*id).is_some());
     }
 
     fn record_edit(&mut self) {
@@ -356,6 +368,7 @@ impl SandboxApp {
             return;
         };
         self.record_edit();
+        self.plots.remove(&id);
         self.scene.bodies.retain(|body| body.id != id);
         self.scene
             .joints
@@ -739,11 +752,24 @@ impl SandboxApp {
         });
     }
 
+    fn open_plot(&mut self, id: ObjectId) {
+        if self.scene.body(id).is_none() {
+            return;
+        }
+        self.plots
+            .entry(id)
+            .or_insert_with(|| PlotSession::new(self.clock.simulation_time));
+        plotting::record_plots(&mut self.plots, &self.physics, self.clock.simulation_time);
+    }
+
     fn show_inspector(&mut self, ui: &mut Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             let previous = self.scene.clone();
             let locked = self.running;
             let result = inspector::show(ui, &mut self.scene, self.selected, locked);
+            if let Some(id) = result.plot_body {
+                self.open_plot(id);
+            }
             if result.changed || result.delete_joint.is_some() || result.freeze_body.is_some() {
                 self.history.record(&previous);
                 self.dirty = true;
@@ -1130,9 +1156,13 @@ impl eframe::App for SandboxApp {
                         .map_or(Vec2::ZERO, |body| body.position)
                 }),
             });
+            let plots = &mut self.plots;
+            let mut sample_time = self.clock.simulation_time;
             let mut removed = 0;
             self.clock.advance(frame_time, self.speed, || {
                 removed += physics.step(scene, drag);
+                sample_time += f64::from(crate::physics::FIXED_DT);
+                plotting::record_plots(plots, physics, sample_time);
             });
             self.physics
                 .sync_scene(&mut self.scene, self.clock.interpolation());
@@ -1298,6 +1328,14 @@ impl eframe::App for SandboxApp {
         self.show_settings(&context);
         self.show_help(&context);
         self.show_unsaved(&context);
+        if let Some(status) = plot::show(
+            &context,
+            &self.scene,
+            &mut self.plots,
+            self.clock.simulation_time,
+        ) {
+            self.status = status;
+        }
         if !context.input(|input| input.pointer.primary_down())
             && self.font_size_draft != self.font_size
         {
