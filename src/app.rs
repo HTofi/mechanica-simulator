@@ -40,6 +40,7 @@ pub struct SandboxApp {
     plots: HashMap<ObjectId, PlotSession>,
     preferred_solver_iterations: u32,
     preferred_substeps: u32,
+    preferred_length_unit: f32,
     camera: Camera,
     tool: Tool,
     tool_state: ToolState,
@@ -81,6 +82,7 @@ impl SandboxApp {
         if recovered.is_none() {
             scene.solver_iterations = preferences.solver_iterations;
             scene.substeps = preferences.substeps;
+            scene.length_unit = preferences.length_unit;
         }
         let physics = Physics::new(&scene);
         let camera = scene.camera.map(Camera::from).unwrap_or_default();
@@ -91,6 +93,7 @@ impl SandboxApp {
             plots: HashMap::new(),
             preferred_solver_iterations: preferences.solver_iterations,
             preferred_substeps: preferences.substeps,
+            preferred_length_unit: preferences.length_unit,
             camera,
             tool: Tool::Select,
             tool_state: ToolState::default(),
@@ -174,6 +177,7 @@ impl SandboxApp {
             snap: self.snap,
             solver_iterations: self.preferred_solver_iterations,
             substeps: self.preferred_substeps,
+            length_unit: self.preferred_length_unit,
         };
         if let Err(error) = scene_io::save_preferences(&preferences) {
             self.status = error;
@@ -210,6 +214,7 @@ impl SandboxApp {
                 let mut scene = examples::blank();
                 scene.solver_iterations = self.preferred_solver_iterations;
                 scene.substeps = self.preferred_substeps;
+                scene.length_unit = self.preferred_length_unit;
                 self.set_scene(scene);
             }
             PendingAction::Open => self.open_dialog(),
@@ -1065,9 +1070,24 @@ impl SandboxApp {
                         .on_hover_text("Divide each 120 Hz step into smaller integration intervals")
                         .changed();
                 });
+                ui.horizontal(|ui| {
+                    ui.label("Length unit");
+                    scene_changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut self.scene.length_unit)
+                                .range(0.001..=1000.0)
+                                .speed(0.01)
+                                .suffix(" units/m"),
+                        )
+                        .on_hover_text(
+                            "Scale Rapier's tolerances; does not resize objects or convert units",
+                        )
+                        .changed();
+                });
                 if ui.button("Reset physics defaults").clicked() {
                     self.scene.solver_iterations = 4;
                     self.scene.substeps = 1;
+                    self.scene.length_unit = 1.0;
                     scene_changed = true;
                 }
                 ui.separator();
@@ -1097,6 +1117,7 @@ impl SandboxApp {
                     self.dirty = true;
                     self.preferred_solver_iterations = self.scene.solver_iterations;
                     self.preferred_substeps = self.scene.substeps;
+                    self.preferred_length_unit = self.scene.length_unit;
                     self.save_preferences();
                     self.rebuild_after_edit();
                 }

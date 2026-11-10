@@ -16,6 +16,7 @@ pub struct Preferences {
     pub snap: bool,
     pub solver_iterations: u32,
     pub substeps: u32,
+    pub length_unit: f32,
 }
 
 impl Default for Preferences {
@@ -30,6 +31,7 @@ impl Default for Preferences {
             snap: false,
             solver_iterations: 4,
             substeps: 1,
+            length_unit: 1.0,
         }
     }
 }
@@ -104,8 +106,10 @@ fn load_preferences_from(path: &Path) -> Option<Preferences> {
         && (900.0..=16384.0).contains(&preferences.window_size[0])
         && (600.0..=16384.0).contains(&preferences.window_size[1])
         && (1..=64).contains(&preferences.solver_iterations)
-        && (1..=16).contains(&preferences.substeps))
-    .then_some(preferences)
+        && (1..=16).contains(&preferences.substeps)
+        && preferences.length_unit.is_finite()
+        && preferences.length_unit > 0.0)
+        .then_some(preferences)
 }
 
 pub fn load_preferences() -> Preferences {
@@ -176,6 +180,7 @@ mod tests {
             }),
             solver_iterations: 12,
             substeps: 4,
+            length_unit: 100.0,
             ..Scene::default()
         };
         scene.bodies.push(Body::new(
@@ -229,6 +234,7 @@ mod tests {
             snap: true,
             solver_iterations: 12,
             substeps: 4,
+            length_unit: 100.0,
         };
         save_preferences_to(&path, &preferences).unwrap();
         assert_eq!(load_preferences_from(&path), Some(preferences));
@@ -245,6 +251,7 @@ mod tests {
                 snap: false,
                 solver_iterations: 4,
                 substeps: 1,
+                length_unit: 1.0,
             })
         );
         fs::remove_file(path).unwrap();

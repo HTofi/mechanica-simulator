@@ -297,6 +297,8 @@ pub struct Scene {
     pub solver_iterations: u32,
     #[serde(default = "default_substeps")]
     pub substeps: u32,
+    #[serde(default = "default_length_unit")]
+    pub length_unit: f32,
     pub bodies: Vec<Body>,
     #[serde(default)]
     pub joints: Vec<Joint>,
@@ -322,6 +324,10 @@ fn default_substeps() -> u32 {
     1
 }
 
+fn default_length_unit() -> f32 {
+    1.0
+}
+
 impl Default for Scene {
     fn default() -> Self {
         Self {
@@ -334,6 +340,7 @@ impl Default for Scene {
             camera: None,
             solver_iterations: default_solver_iterations(),
             substeps: default_substeps(),
+            length_unit: default_length_unit(),
             bodies: Vec::new(),
             joints: Vec::new(),
         }
@@ -404,6 +411,9 @@ impl Scene {
         }
         if !(1..=16).contains(&self.substeps) {
             return Err("Physics substeps must be between 1 and 16".into());
+        }
+        if !self.length_unit.is_finite() || self.length_unit <= 0.0 {
+            return Err("Length unit must be positive and finite".into());
         }
         for (index, body) in self.bodies.iter().enumerate() {
             body.validate()?;
@@ -773,6 +783,7 @@ mod tests {
         assert_eq!(legacy.camera, None);
         assert_eq!(legacy.solver_iterations, 4);
         assert_eq!(legacy.substeps, 1);
+        assert_eq!(legacy.length_unit, 1.0);
         assert_eq!(legacy.sky_top, [82, 164, 226, 255]);
         assert_eq!(legacy.sky_bottom, [190, 222, 242, 255]);
         legacy.validate().unwrap();
@@ -792,5 +803,10 @@ mod tests {
             ..Scene::default()
         };
         assert!(invalid_substeps.validate().is_err());
+        let invalid_length_unit = Scene {
+            length_unit: 0.0,
+            ..Scene::default()
+        };
+        assert!(invalid_length_unit.validate().is_err());
     }
 }

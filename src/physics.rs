@@ -164,6 +164,7 @@ impl Physics {
         self.previous.clone_from(&self.current);
         self.world.gravity = vector(scene.gravity);
         self.world.integration_parameters.num_solver_iterations = scene.solver_iterations as usize;
+        self.world.integration_parameters.length_unit = scene.length_unit;
         self.world.integration_parameters.dt = FIXED_DT / scene.substeps as f32;
         for _ in 0..scene.substeps {
             self.apply_forces(scene, mouse_drag);
@@ -400,6 +401,7 @@ mod tests {
         let mut scene = Scene {
             solver_iterations: 12,
             substeps: 4,
+            length_unit: 100.0,
             ..Scene::default()
         };
         scene
@@ -412,6 +414,7 @@ mod tests {
             12
         );
         assert!((physics.world.integration_parameters.dt - FIXED_DT / 4.0).abs() < 0.0000001);
+        assert_eq!(physics.world.integration_parameters.length_unit, 100.0);
     }
 
     fn spring_total_energy(physics: &Physics, scene: &Scene) -> f32 {
