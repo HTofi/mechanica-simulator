@@ -95,25 +95,27 @@ pub fn show(
                                 .suffix(" m/s"),
                         )
                         .changed();
-                    if ui.button("Freeze").clicked() {
-                        result.freeze_body = Some(body.id);
-                    }
                 });
                 ui.end_row();
+                ui.label("");
+                if ui.button("Freeze").clicked() {
+                    result.freeze_body = Some(body.id);
+                }
+                ui.end_row();
                 ui.label("Angular velocity");
-                ui.horizontal(|ui| {
-                    result.changed |= ui
-                        .add_enabled(
-                            !locked,
-                            DragValue::new(&mut body.angular_velocity)
-                                .speed(0.1)
-                                .suffix(" rad/s"),
-                        )
-                        .changed();
-                    if ui.button("Freeze").clicked() {
-                        result.freeze_body = Some(body.id);
-                    }
-                });
+                result.changed |= ui
+                    .add_enabled(
+                        !locked,
+                        DragValue::new(&mut body.angular_velocity)
+                            .speed(0.1)
+                            .suffix(" rad/s"),
+                    )
+                    .changed();
+                ui.end_row();
+                ui.label("");
+                if ui.button("Freeze").clicked() {
+                    result.freeze_body = Some(body.id);
+                }
                 ui.end_row();
                 ui.label("Density");
                 result.changed |= ui

@@ -274,6 +274,12 @@ fn default_joint_color() -> [u8; 4] {
     [0, 145, 155, 255]
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct CameraState {
+    pub center: Vec2,
+    pub pixels_per_meter: f32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Scene {
     pub version: u32,
@@ -285,6 +291,8 @@ pub struct Scene {
     pub sky_bottom: [u8; 4],
     #[serde(default = "default_kill_radius")]
     pub kill_radius: Option<f32>,
+    #[serde(default)]
+    pub camera: Option<CameraState>,
     pub bodies: Vec<Body>,
     #[serde(default)]
     pub joints: Vec<Joint>,
@@ -311,6 +319,7 @@ impl Default for Scene {
             sky_top: default_sky_top(),
             sky_bottom: default_sky_bottom(),
             kill_radius: default_kill_radius(),
+            camera: None,
             bodies: Vec::new(),
             joints: Vec::new(),
         }
@@ -362,6 +371,13 @@ impl Scene {
         }
         if !self.gravity.is_finite() {
             return Err("Gravity must contain finite values".into());
+        }
+        if self.camera.is_some_and(|camera| {
+            !camera.center.is_finite()
+                || !camera.pixels_per_meter.is_finite()
+                || camera.pixels_per_meter <= 0.0
+        }) {
+            return Err("Camera must have a finite center and positive zoom".into());
         }
         if self
             .kill_radius
@@ -734,6 +750,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(legacy.kill_radius, Some(300.0));
+        assert_eq!(legacy.camera, None);
         assert_eq!(legacy.sky_top, [82, 164, 226, 255]);
         assert_eq!(legacy.sky_bottom, [190, 222, 242, 255]);
         legacy.validate().unwrap();

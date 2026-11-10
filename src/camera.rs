@@ -1,4 +1,4 @@
-use crate::model::Vec2;
+use crate::model::{CameraState, Vec2};
 use eframe::egui::{Pos2, Rect};
 
 const DEFAULT_VIEW_WIDTH: f32 = 6.0;
@@ -16,6 +16,25 @@ impl Default for Camera {
             center: Vec2::new(0.0, 1.5),
             pixels_per_meter: 165.0,
             default_view: true,
+        }
+    }
+}
+
+impl From<CameraState> for Camera {
+    fn from(state: CameraState) -> Self {
+        Self {
+            center: state.center,
+            pixels_per_meter: state.pixels_per_meter,
+            default_view: false,
+        }
+    }
+}
+
+impl From<Camera> for CameraState {
+    fn from(camera: Camera) -> Self {
+        Self {
+            center: camera.center,
+            pixels_per_meter: camera.pixels_per_meter,
         }
     }
 }
@@ -110,6 +129,18 @@ mod tests {
         let center = camera.center;
         camera.fit_default_view(viewport);
         assert_eq!(camera.center, center);
+    }
+
+    #[test]
+    fn restored_camera_keeps_saved_view() {
+        let state = CameraState {
+            center: Vec2::new(8.0, -3.0),
+            pixels_per_meter: 240.0,
+        };
+        let mut camera = Camera::from(state);
+        let viewport = Rect::from_min_size(Pos2::ZERO, eframe::egui::vec2(1200.0, 700.0));
+        camera.fit_default_view(viewport);
+        assert_eq!(CameraState::from(camera), state);
     }
 
     #[test]

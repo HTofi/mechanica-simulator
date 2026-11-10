@@ -157,13 +157,17 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Body, Joint, JointKind, Shape, Vec2};
+    use crate::model::{Body, CameraState, Joint, JointKind, Shape, Vec2};
 
     #[test]
     fn scene_round_trip() {
         let mut scene = Scene {
             sky_top: [20, 40, 80, 255],
             sky_bottom: [90, 120, 160, 255],
+            camera: Some(CameraState {
+                center: Vec2::new(4.0, -2.0),
+                pixels_per_meter: 240.0,
+            }),
             ..Scene::default()
         };
         scene.bodies.push(Body::new(

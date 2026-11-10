@@ -74,11 +74,12 @@ impl SandboxApp {
         let recovered = scene_io::load_recovery();
         let scene = recovered.clone().unwrap_or_else(examples::starter);
         let physics = Physics::new(&scene);
+        let camera = scene.camera.map(Camera::from).unwrap_or_default();
         Self {
             scene,
             physics,
             history: History::default(),
-            camera: Camera::default(),
+            camera,
             tool: Tool::Select,
             tool_state: ToolState::default(),
             selected: None,
@@ -166,6 +167,7 @@ impl SandboxApp {
     }
 
     fn set_scene(&mut self, scene: Scene) {
+        self.camera = scene.camera.map(Camera::from).unwrap_or_default();
         self.scene = scene;
         self.physics = Physics::new(&self.scene);
         self.history.clear();
@@ -177,7 +179,6 @@ impl SandboxApp {
         self.tool_state.clear();
         self.dirty = false;
         self.current_file = None;
-        self.camera = Camera::default();
     }
 
     fn request_action(&mut self, action: PendingAction) {
@@ -226,7 +227,9 @@ impl SandboxApp {
         let Some(path) = path else {
             return false;
         };
-        match scene_io::save(&self.scene, &path) {
+        let mut scene = self.scene.clone();
+        scene.camera = Some(self.camera.into());
+        match scene_io::save(&scene, &path) {
             Ok(()) => {
                 self.current_file = Some(path);
                 self.dirty = false;
@@ -1143,7 +1146,9 @@ impl eframe::App for SandboxApp {
             }
         }
         if self.dirty && self.last_recovery.elapsed() >= Duration::from_secs(5) {
-            if let Err(error) = scene_io::save_recovery(&self.scene) {
+            let mut scene = self.scene.clone();
+            scene.camera = Some(self.camera.into());
+            if let Err(error) = scene_io::save_recovery(&scene) {
                 self.status = error;
             }
             self.last_recovery = Instant::now();
