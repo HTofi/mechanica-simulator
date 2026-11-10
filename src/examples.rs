@@ -11,7 +11,7 @@ pub fn blank() -> Scene {
     );
     ground.name = "Ground".into();
     ground.body_type = BodyType::Static;
-    ground.color = [80, 160, 75, 255];
+    ground.color = [93, 206, 82, 255];
     ground.friction = 0.8;
     scene.bodies.push(ground);
     scene
@@ -238,7 +238,7 @@ mod tests {
         let scene = blank();
         let ground = &scene.bodies[0];
         assert_eq!(ground.body_type, BodyType::Static);
-        assert_eq!(ground.color, [80, 160, 75, 255]);
+        assert_eq!(ground.color, [93, 206, 82, 255]);
         assert_eq!(ground.position, Vec2::new(0.0, -250.0));
         assert!(matches!(
             ground.shape,

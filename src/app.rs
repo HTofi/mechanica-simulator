@@ -799,6 +799,7 @@ impl SandboxApp {
 
     fn show_canvas(&mut self, ui: &mut Ui) {
         let viewport = ui.available_rect_before_wrap();
+        self.camera.fit_default_view(viewport);
         let response = ui.allocate_rect(viewport, Sense::click_and_drag());
         let painter = ui.painter_at(viewport);
         renderer::draw_background(
