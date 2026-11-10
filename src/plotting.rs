@@ -5,9 +5,9 @@ use std::fmt::Write;
 use std::fs;
 use std::path::Path;
 
-pub const DEFAULT_SAMPLE_RATE: f32 = 10.0;
-const MAX_HISTORY_SECONDS: f64 = 60.0;
-const MAX_SAMPLES: usize = 7200;
+pub const DEFAULT_SAMPLE_RATE: f32 = 25.0;
+pub const MEMORY_WARNING_THRESHOLD: usize = 50_000;
+const DEFAULT_HISTORY_SECONDS: f64 = 60.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quantity {
@@ -89,6 +89,7 @@ pub struct BodyState {
 pub struct PlotSession {
     pub samples: VecDeque<ObjectSample>,
     pub sample_rate: f32,
+    pub history_seconds: f64,
     pub quantity: Quantity,
     pub show_primary: bool,
     pub show_secondary: bool,
@@ -106,6 +107,7 @@ impl PlotSession {
         Self {
             samples: VecDeque::new(),
             sample_rate: DEFAULT_SAMPLE_RATE,
+            history_seconds: DEFAULT_HISTORY_SECONDS,
             quantity: Quantity::Velocity,
             show_primary: true,
             show_secondary: true,
@@ -126,6 +128,17 @@ impl PlotSession {
         } else {
             time + f64::from(1.0 / self.sample_rate)
         };
+    }
+
+    pub fn set_history_seconds(&mut self, seconds: f64, time: f64) {
+        self.history_seconds = seconds.clamp(1.0, 86400.0);
+        while self
+            .samples
+            .front()
+            .is_some_and(|sample| sample.time < time - self.history_seconds)
+        {
+            self.samples.pop_front();
+        }
     }
 
     pub fn clear(&mut self, time: f64) {
@@ -182,11 +195,10 @@ impl PlotSession {
                 self.next_sample_time += interval;
             }
         }
-        while self.samples.len() > MAX_SAMPLES
-            || self
-                .samples
-                .front()
-                .is_some_and(|sample| sample.time < time - MAX_HISTORY_SECONDS)
+        while self
+            .samples
+            .front()
+            .is_some_and(|sample| sample.time < time - self.history_seconds)
         {
             self.samples.pop_front();
         }
@@ -270,6 +282,7 @@ mod tests {
     #[test]
     fn scheduled_sampling_and_fixed_step_derivatives() {
         let mut session = PlotSession::new(0.0);
+        session.set_sample_rate(10.0, 0.0);
         session.record(0.0, state(Vec2::ZERO, Vec2::ZERO, 0.0, 0.0));
         for step in 1..=120 {
             session.record(
@@ -303,7 +316,7 @@ mod tests {
     }
 
     #[test]
-    fn history_is_bounded_by_time_and_count() {
+    fn history_duration_is_configurable() {
         let mut session = PlotSession::new(0.0);
         session.set_sample_rate(120.0, 0.0);
         for step in 0..=7500 {
@@ -312,9 +325,20 @@ mod tests {
                 state(Vec2::ZERO, Vec2::ZERO, 0.0, 0.0),
             );
         }
-        assert!(session.samples.len() <= MAX_SAMPLES);
         let duration = session.samples.back().unwrap().time - session.samples.front().unwrap().time;
-        assert!(duration <= MAX_HISTORY_SECONDS + f64::from(FIXED_DT));
+        assert!(duration <= DEFAULT_HISTORY_SECONDS + f64::from(FIXED_DT));
+
+        let time = session.samples.back().unwrap().time;
+        session.set_history_seconds(120.0, time);
+        for step in 7501..=15000 {
+            session.record(
+                step as f64 * f64::from(FIXED_DT),
+                state(Vec2::ZERO, Vec2::ZERO, 0.0, 0.0),
+            );
+        }
+        let duration = session.samples.back().unwrap().time - session.samples.front().unwrap().time;
+        assert!(duration > DEFAULT_HISTORY_SECONDS);
+        assert!(duration <= 120.0 + f64::from(FIXED_DT));
     }
 
     #[test]

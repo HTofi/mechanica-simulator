@@ -1,5 +1,5 @@
 use crate::model::{ObjectId, Scene, Vec2};
-use crate::plotting::{PlotSession, Quantity, save_csv};
+use crate::plotting::{MEMORY_WARNING_THRESHOLD, PlotSession, Quantity, save_csv};
 use eframe::egui::{self, Color32, ComboBox, DragValue, Rect, RichText, Sense, Stroke, Ui, pos2};
 use std::collections::HashMap;
 
@@ -40,6 +40,7 @@ pub fn show(
     plots: &mut HashMap<ObjectId, PlotSession>,
     time: f64,
 ) -> Option<String> {
+    let total_samples: usize = plots.values().map(|session| session.samples.len()).sum();
     let mut closed = Vec::new();
     let mut status = None;
     for (id, session) in plots.iter_mut() {
@@ -96,6 +97,18 @@ pub fn show(
                         save_requested = true;
                     }
                 });
+                ui.horizontal(|ui| {
+                    ui.label("History / CSV");
+                    let response = ui.add(
+                        DragValue::new(&mut session.history_seconds)
+                            .range(1.0..=86400.0)
+                            .speed(5.0)
+                            .suffix(" s"),
+                    );
+                    if response.changed() {
+                        session.set_history_seconds(session.history_seconds, time);
+                    }
+                });
                 if let (Some(first), Some(last)) = (session.samples.front(), session.samples.back())
                 {
                     ui.label(format!(
@@ -105,6 +118,14 @@ pub fn show(
                     ));
                 } else {
                     ui.label("Waiting for samples");
+                }
+                if total_samples > MEMORY_WARNING_THRESHOLD {
+                    ui.label(
+                        RichText::new(format!(
+                            "Large history: {total_samples} total samples; memory usage may be high"
+                        ))
+                        .color(Color32::from_rgb(240, 190, 80)),
+                    );
                 }
                 draw_plot(ui, session);
             });
@@ -180,9 +201,10 @@ fn component_value(
 }
 
 fn draw_plot(ui: &mut Ui, session: &PlotSession) {
+    let plot_height = (ui.available_height() - 30.0).max(180.0);
     let rect = ui
         .allocate_exact_size(
-            eframe::egui::vec2(ui.available_width(), 250.0),
+            eframe::egui::vec2(ui.available_width(), plot_height),
             Sense::hover(),
         )
         .0;
@@ -238,7 +260,7 @@ fn draw_plot(ui: &mut Ui, session: &PlotSession) {
         pos2(rect.center().x, rect.top() + 8.0),
         egui::Align2::CENTER_TOP,
         format!("{} ({})", session.quantity.label(), session.quantity.unit()),
-        egui::FontId::proportional(14.0),
+        egui::FontId::proportional(16.0),
         Color32::from_rgb(220, 225, 232),
     );
     let time_start = first.time;
@@ -260,14 +282,14 @@ fn draw_plot(ui: &mut Ui, session: &PlotSession) {
             pos2(x, plot.bottom() + 6.0),
             egui::Align2::CENTER_TOP,
             format!("{:.2}", time_start + f64::from(amount) * time_range),
-            egui::FontId::proportional(11.0),
+            egui::FontId::proportional(14.0),
             Color32::from_rgb(160, 170, 180),
         );
         painter.text(
             pos2(plot.left() - 6.0, y),
             egui::Align2::RIGHT_CENTER,
             format!("{:.2}", minimum + amount * value_range),
-            egui::FontId::proportional(11.0),
+            egui::FontId::proportional(14.0),
             Color32::from_rgb(160, 170, 180),
         );
     }
@@ -275,7 +297,7 @@ fn draw_plot(ui: &mut Ui, session: &PlotSession) {
         pos2(plot.center().x, rect.bottom() - 15.0),
         egui::Align2::CENTER_CENTER,
         "Time (s)",
-        egui::FontId::proportional(11.0),
+        egui::FontId::proportional(14.0),
         Color32::from_rgb(160, 170, 180),
     );
     for component in &components {

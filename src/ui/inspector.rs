@@ -157,7 +157,7 @@ pub fn show(
             });
         });
         ui.add_space(8.0);
-        if ui.button("Plot attributes").clicked() {
+        if ui.button("Plot").clicked() {
             result.plot_body = Some(body.id);
         }
         ui.label(format!("Estimated mass: {:.2} kg", body.mass()));
