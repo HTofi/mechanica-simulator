@@ -898,7 +898,11 @@ impl SandboxApp {
                 }
             }
             Tool::Select => {
-                if response.drag_started_by(PointerButton::Primary) {
+                if response.is_pointer_button_down_on()
+                    && ui
+                        .ctx()
+                        .input(|input| input.pointer.button_pressed(PointerButton::Primary))
+                {
                     if let Some(id) = self.scene.hit_test(world) {
                         self.selected = Some(id);
                         let (position, local_anchor) = {
@@ -936,14 +940,15 @@ impl SandboxApp {
                         }
                     }
                 }
-                if response.drag_stopped_by(PointerButton::Primary) {
+                if response.drag_stopped_by(PointerButton::Primary)
+                    || ui
+                        .ctx()
+                        .input(|input| input.pointer.button_released(PointerButton::Primary))
+                {
                     if self.drag.as_ref().is_some_and(|drag| !drag.running) {
                         self.rebuild_after_edit();
                     }
                     self.drag = None;
-                }
-                if response.clicked() {
-                    self.selected = self.scene.hit_test(world);
                 }
             }
             Tool::Delete => {
