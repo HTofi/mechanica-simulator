@@ -8,14 +8,7 @@ const AXIS: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 190);
 const SELECTED: Color32 = Color32::from_rgb(255, 145, 0);
 const PREVIEW: Color32 = Color32::from_rgb(0, 130, 145);
 
-pub fn draw_background(
-    painter: &Painter,
-    viewport: Rect,
-    camera: Camera,
-    show_grid: bool,
-    top: [u8; 4],
-    bottom: [u8; 4],
-) {
+pub fn draw_background(painter: &Painter, viewport: Rect, top: [u8; 4], bottom: [u8; 4]) {
     const ROWS: usize = 32;
     let top = Color32::from_rgba_unmultiplied(top[0], top[1], top[2], top[3]);
     let bottom = Color32::from_rgba_unmultiplied(bottom[0], bottom[1], bottom[2], bottom[3]);
@@ -32,9 +25,6 @@ pub fn draw_background(
         let bottom_left = top_left + 2;
         mesh.add_triangle(top_left, bottom_left, top_left + 1);
         mesh.add_triangle(top_left + 1, bottom_left, bottom_left + 1);
-    }
-    if show_grid {
-        append_grid(&mut mesh, viewport, camera);
     }
     painter.add(EguiShape::mesh(mesh));
 }
@@ -55,7 +45,11 @@ pub fn draw_scene(
     camera: Camera,
     scene: &Scene,
     selected: Option<ObjectId>,
+    show_grid: bool,
 ) {
+    if show_grid {
+        draw_grid(painter, viewport, camera);
+    }
     if let Some(radius) = scene.kill_radius {
         painter.circle_stroke(
             camera.world_to_screen(viewport, Vec2::ZERO),
@@ -240,60 +234,70 @@ fn endpoint_world(scene: &Scene, id: Option<ObjectId>, anchor: Vec2) -> Option<V
     }
 }
 
-fn append_grid(mesh: &mut Mesh, viewport: Rect, camera: Camera) {
+struct GridCoordinates {
+    vertical: Vec<(f32, f32)>,
+    horizontal: Vec<(f32, f32)>,
+}
+
+fn grid_coordinates(viewport: Rect, camera: Camera) -> GridCoordinates {
     let top_left = camera.screen_to_world(viewport, viewport.left_top());
     let bottom_right = camera.screen_to_world(viewport, viewport.right_bottom());
     let spacing = grid_spacing(camera.pixels_per_meter);
-    let start_x = (bottom_right.x / spacing).floor() * spacing;
-    let start_y = (top_left.y / spacing).floor() * spacing;
-    let mut x = start_x;
-    while x <= top_left.x + spacing {
-        let screen_x = camera.world_to_screen(viewport, Vec2::new(x, 0.0)).x;
-        grid_line(
-            mesh,
-            [
-                Pos2::new(screen_x, viewport.top()),
-                Pos2::new(screen_x, viewport.bottom()),
-            ],
-            if x.abs() < spacing * 0.1 { AXIS } else { GRID },
-        );
+    let mut vertical = Vec::new();
+    let mut x = (top_left.x / spacing).floor() * spacing;
+    while x <= bottom_right.x + spacing {
+        vertical.push((camera.world_to_screen(viewport, Vec2::new(x, 0.0)).x, x));
         x += spacing;
     }
-    let mut y = start_y;
-    while y <= bottom_right.y + spacing {
-        let screen_y = camera.world_to_screen(viewport, Vec2::new(0.0, y)).y;
-        grid_line(
-            mesh,
-            [
-                Pos2::new(viewport.left(), screen_y),
-                Pos2::new(viewport.right(), screen_y),
-            ],
-            if y.abs() < spacing * 0.1 { AXIS } else { GRID },
-        );
+    let mut horizontal = Vec::new();
+    let mut y = (bottom_right.y / spacing).floor() * spacing;
+    while y <= top_left.y + spacing {
+        horizontal.push((camera.world_to_screen(viewport, Vec2::new(0.0, y)).y, y));
         y += spacing;
+    }
+    GridCoordinates {
+        vertical,
+        horizontal,
     }
 }
 
-fn grid_line(mesh: &mut Mesh, points: [Pos2; 2], color: Color32) {
-    let direction = (points[1] - points[0]).normalized();
-    let normal = eframe::egui::vec2(-direction.y, direction.x);
-    for (width, color) in [
-        (2.5, Color32::from_rgba_unmultiplied(25, 55, 75, 90)),
-        (1.0, color),
-    ] {
-        let offset = normal * width / 2.0;
-        let base = mesh.vertices.len() as u32;
-        for (point, side) in [
-            (points[0], -1.0),
-            (points[0], 1.0),
-            (points[1], 1.0),
-            (points[1], -1.0),
-        ] {
-            mesh.colored_vertex(point + offset * side, color);
-        }
-        mesh.add_triangle(base, base + 1, base + 2);
-        mesh.add_triangle(base, base + 2, base + 3);
+fn draw_grid(painter: &Painter, viewport: Rect, camera: Camera) {
+    let GridCoordinates {
+        vertical,
+        horizontal,
+    } = grid_coordinates(viewport, camera);
+    for (screen, world) in vertical {
+        grid_line(
+            painter,
+            [
+                Pos2::new(screen, viewport.top()),
+                Pos2::new(screen, viewport.bottom()),
+            ],
+            if world.abs() < grid_spacing(camera.pixels_per_meter) * 0.1 {
+                AXIS
+            } else {
+                GRID
+            },
+        );
     }
+    for (screen, world) in horizontal {
+        grid_line(
+            painter,
+            [
+                Pos2::new(viewport.left(), screen),
+                Pos2::new(viewport.right(), screen),
+            ],
+            if world.abs() < grid_spacing(camera.pixels_per_meter) * 0.1 {
+                AXIS
+            } else {
+                GRID
+            },
+        );
+    }
+}
+
+fn grid_line(painter: &Painter, points: [Pos2; 2], color: Color32) {
+    painter.line_segment(points, Stroke::new(1.0, color));
 }
 
 fn nice_length(target: f32) -> f32 {
@@ -423,6 +427,17 @@ pub fn draw_rounded_canvas(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grid_generates_coordinates() {
+        let viewport = Rect::from_min_size(Pos2::ZERO, eframe::egui::vec2(800.0, 600.0));
+        let grid = grid_coordinates(viewport, Camera::default());
+        let (vertical, horizontal) = (grid.vertical, grid.horizontal);
+        assert!(vertical.len() > 1);
+        assert!(horizontal.len() > 1);
+        assert!(vertical.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        assert!(horizontal.windows(2).all(|pair| pair[0].0 > pair[1].0));
+    }
 
     #[test]
     fn scale_uses_readable_metric_lengths() {
