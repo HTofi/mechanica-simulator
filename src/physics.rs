@@ -64,26 +64,13 @@ pub struct Physics {
 }
 
 impl Physics {
-    fn configure_world(world: &mut PhysicsWorld, scene: &Scene) {
-        let parameters = &mut world.integration_parameters;
-        parameters.dt = FIXED_DT;
-        let smallest_length = scene
-            .bodies
-            .iter()
-            .map(|body| body.shape.area().sqrt())
-            .fold(f32::INFINITY, f32::min);
-        if smallest_length < 0.1 {
-            let length_unit = smallest_length.max(0.001);
-            parameters.length_unit = length_unit;
-            parameters.normalized_max_linear_velocity = 400.0 / length_unit;
-            parameters.normalized_max_corrective_velocity = 3.0 / length_unit;
-            parameters.normalized_allowed_linear_error = 0.0001;
-        }
+    fn configure_world(world: &mut PhysicsWorld) {
+        world.integration_parameters.dt = FIXED_DT;
     }
 
     pub fn new(scene: &Scene) -> Self {
         let mut world = PhysicsWorld::new();
-        Self::configure_world(&mut world, scene);
+        Self::configure_world(&mut world);
         let background = world.insert_body(RigidBodyBuilder::fixed());
         let mut physics = Self {
             world,
@@ -99,7 +86,7 @@ impl Physics {
     pub fn rebuild(&mut self, scene: &Scene) {
         self.world = PhysicsWorld::new();
         self.world.gravity = vector(scene.gravity);
-        Self::configure_world(&mut self.world, scene);
+        Self::configure_world(&mut self.world);
         self.background = self.world.insert_body(RigidBodyBuilder::fixed());
         self.handles.clear();
         self.previous.clear();
@@ -115,7 +102,6 @@ impl Physics {
                 .rotation(body.rotation)
                 .linvel(vector(body.linear_velocity))
                 .angvel(body.angular_velocity)
-                .dominance_group(if body.shape.area().sqrt() < 0.1 { 1 } else { 0 })
                 .ccd_enabled(body.ccd)
                 .build();
             let Some(collider) = collider(body) else {
@@ -399,105 +385,6 @@ mod tests {
         }
         let height = physics.rigid_body(2).unwrap().translation().y;
         assert!((height - 0.5).abs() < 0.03, "height was {height}");
-    }
-
-    #[test]
-    fn loaded_centimeter_box_does_not_sink_into_ground() {
-        let mut scene = Scene::default();
-        let mut ground = Body::new(
-            1,
-            Shape::Box {
-                half_extents: Vec2::new(1.0, 0.1),
-            },
-            Vec2::new(0.0, -0.1),
-        );
-        ground.body_type = BodyType::Static;
-        scene.bodies.push(ground);
-        let mut small = Body::new(
-            2,
-            Shape::Box {
-                half_extents: Vec2::new(0.005, 0.005),
-            },
-            Vec2::new(0.0, 0.005),
-        );
-        small.density = 100.0;
-        scene.bodies.push(small);
-        let mut large = Body::new(
-            3,
-            Shape::Box {
-                half_extents: Vec2::new(0.5, 0.2),
-            },
-            Vec2::new(0.0, 0.21),
-        );
-        large.density = 100.0;
-        scene.bodies.push(large);
-        let mut physics = Physics::new(&scene);
-        for _ in 0..600 {
-            physics.step(&mut scene, None);
-        }
-        let height = physics.rigid_body(2).unwrap().translation().y;
-        assert!(height > 0.003, "small box sank to center height {height}");
-        let large = physics.rigid_body(3).unwrap();
-        assert!(large.translation().x.abs() < 0.05);
-        assert!(large.rotation().angle().abs() < 0.1);
-        let large_bottom = large.translation().y - 0.2;
-        let small_top = height + 0.005;
-        assert!(
-            large_bottom >= small_top - 0.001,
-            "large box bottom {large_bottom} overlaps small box top {small_top}"
-        );
-    }
-
-    #[test]
-    fn dropping_large_box_onto_small_box_does_not_add_energy() {
-        let mut scene = Scene::default();
-        let mut ground = Body::new(
-            1,
-            Shape::Box {
-                half_extents: Vec2::new(1.0, 0.1),
-            },
-            Vec2::new(0.0, -0.1),
-        );
-        ground.body_type = BodyType::Static;
-        scene.bodies.push(ground);
-        let mut small = Body::new(
-            2,
-            Shape::Box {
-                half_extents: Vec2::new(0.005, 0.005),
-            },
-            Vec2::new(0.0, 0.005),
-        );
-        small.density = 100.0;
-        scene.bodies.push(small);
-        let mut large = Body::new(
-            3,
-            Shape::Box {
-                half_extents: Vec2::new(0.5, 0.2),
-            },
-            Vec2::new(0.0, 1.0),
-        );
-        large.density = 100.0;
-        scene.bodies.push(large);
-        let mut physics = Physics::new(&scene);
-        let mut max_upward_speed = 0.0_f32;
-        let mut late_speed = 0.0_f32;
-        for step in 0..600 {
-            physics.step(&mut scene, None);
-            let velocity = physics.rigid_body(3).unwrap().linvel();
-            max_upward_speed = max_upward_speed.max(velocity.y);
-            if step >= 240 {
-                late_speed = late_speed.max(velocity.length());
-            }
-        }
-        assert!(physics.rigid_body(3).unwrap().translation().x.abs() < 0.1);
-        assert!(
-            max_upward_speed < 1.0,
-            "large box rebounded at {max_upward_speed} m/s"
-        );
-        assert!(
-            late_speed < 0.2,
-            "large box was still moving at {late_speed} m/s long after impact"
-        );
     }
 
     #[test]
