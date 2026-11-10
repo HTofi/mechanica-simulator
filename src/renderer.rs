@@ -407,7 +407,8 @@ pub fn draw_rounded_canvas(
     if radius == 0.0 {
         return;
     }
-    const SEGMENTS: usize = 16;
+    painter.rect_stroke(viewport, radius, border, eframe::egui::StrokeKind::Inside);
+    const SEGMENTS: usize = 32;
     for (corner, center, start_angle) in [
         (
             viewport.left_top(),
@@ -447,7 +448,6 @@ pub fn draw_rounded_canvas(
         }
         painter.add(EguiShape::mesh(mesh));
     }
-    painter.rect_stroke(viewport, radius, border, eframe::egui::StrokeKind::Inside);
 }
 
 #[cfg(test)]
