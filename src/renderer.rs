@@ -393,63 +393,6 @@ pub fn draw_scale_indicator(
     );
 }
 
-pub fn draw_rounded_canvas(
-    painter: &Painter,
-    viewport: Rect,
-    radius: f32,
-    outside: Color32,
-    border: Stroke,
-) {
-    let radius = radius
-        .min(viewport.width() / 2.0)
-        .min(viewport.height() / 2.0)
-        .max(0.0);
-    if radius == 0.0 {
-        return;
-    }
-    painter.rect_stroke(viewport, radius, border, eframe::egui::StrokeKind::Inside);
-    const SEGMENTS: usize = 32;
-    for (corner, center, start_angle) in [
-        (
-            viewport.left_top(),
-            pos2(viewport.left() + radius, viewport.top() + radius),
-            std::f32::consts::PI,
-        ),
-        (
-            viewport.right_top(),
-            pos2(viewport.right() - radius, viewport.top() + radius),
-            std::f32::consts::PI * 1.5,
-        ),
-        (
-            viewport.right_bottom(),
-            pos2(viewport.right() - radius, viewport.bottom() - radius),
-            0.0,
-        ),
-        (
-            viewport.left_bottom(),
-            pos2(viewport.left() + radius, viewport.bottom() - radius),
-            std::f32::consts::PI * 0.5,
-        ),
-    ] {
-        let mut mesh = Mesh::default();
-        mesh.colored_vertex(corner, outside);
-        for step in 0..=SEGMENTS {
-            let angle = start_angle + step as f32 / SEGMENTS as f32 * std::f32::consts::PI * 0.5;
-            mesh.colored_vertex(
-                pos2(
-                    center.x + radius * angle.cos(),
-                    center.y + radius * angle.sin(),
-                ),
-                outside,
-            );
-        }
-        for step in 0..SEGMENTS {
-            mesh.add_triangle(0, step as u32 + 1, step as u32 + 2);
-        }
-        painter.add(EguiShape::mesh(mesh));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
