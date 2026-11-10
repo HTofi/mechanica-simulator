@@ -38,6 +38,8 @@ pub struct SandboxApp {
     physics: Physics,
     history: History,
     plots: HashMap<ObjectId, PlotSession>,
+    preferred_solver_iterations: u32,
+    preferred_substeps: u32,
     camera: Camera,
     tool: Tool,
     tool_state: ToolState,
@@ -75,7 +77,11 @@ impl SandboxApp {
         let font_size = preferences.font_size;
         Self::apply_font_size(&context.egui_ctx, font_size);
         let recovered = scene_io::load_recovery();
-        let scene = recovered.clone().unwrap_or_else(examples::starter);
+        let mut scene = recovered.clone().unwrap_or_else(examples::starter);
+        if recovered.is_none() {
+            scene.solver_iterations = preferences.solver_iterations;
+            scene.substeps = preferences.substeps;
+        }
         let physics = Physics::new(&scene);
         let camera = scene.camera.map(Camera::from).unwrap_or_default();
         Self {
@@ -83,6 +89,8 @@ impl SandboxApp {
             physics,
             history: History::default(),
             plots: HashMap::new(),
+            preferred_solver_iterations: preferences.solver_iterations,
+            preferred_substeps: preferences.substeps,
             camera,
             tool: Tool::Select,
             tool_state: ToolState::default(),
@@ -164,6 +172,8 @@ impl SandboxApp {
             button_color: self.button_color,
             show_grid: self.show_grid,
             snap: self.snap,
+            solver_iterations: self.preferred_solver_iterations,
+            substeps: self.preferred_substeps,
         };
         if let Err(error) = scene_io::save_preferences(&preferences) {
             self.status = error;
@@ -196,7 +206,12 @@ impl SandboxApp {
 
     fn perform_action(&mut self, action: PendingAction) {
         match action {
-            PendingAction::New => self.set_scene(examples::blank()),
+            PendingAction::New => {
+                let mut scene = examples::blank();
+                scene.solver_iterations = self.preferred_solver_iterations;
+                scene.substeps = self.preferred_substeps;
+                self.set_scene(scene);
+            }
             PendingAction::Open => self.open_dialog(),
             PendingAction::Replace(scene) => self.set_scene(scene),
             PendingAction::Quit => std::process::exit(0),
@@ -1050,6 +1065,11 @@ impl SandboxApp {
                         .on_hover_text("Divide each 120 Hz step into smaller integration intervals")
                         .changed();
                 });
+                if ui.button("Reset physics defaults").clicked() {
+                    self.scene.solver_iterations = 4;
+                    self.scene.substeps = 1;
+                    scene_changed = true;
+                }
                 ui.separator();
                 {
                     let mut enabled = self.scene.kill_radius.is_some();
@@ -1075,6 +1095,9 @@ impl SandboxApp {
                 if scene_changed {
                     self.history.record(&previous);
                     self.dirty = true;
+                    self.preferred_solver_iterations = self.scene.solver_iterations;
+                    self.preferred_substeps = self.scene.substeps;
+                    self.save_preferences();
                     self.rebuild_after_edit();
                 }
             });
