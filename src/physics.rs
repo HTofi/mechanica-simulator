@@ -430,6 +430,17 @@ mod tests {
     }
 
     #[test]
+    fn pendulum_initial_velocity_starts_swinging() {
+        let mut scene = crate::examples::pendulum();
+        let mut physics = Physics::new(&scene);
+        for _ in 0..30 {
+            physics.step(&mut scene, None);
+        }
+        let angle = physics.rigid_body(1).unwrap().rotation().angle();
+        assert!(angle > 0.1, "pendulum angle was {angle}");
+    }
+
+    #[test]
     fn revolute_motor_drives_suspended_body() {
         let mut scene = crate::examples::pendulum();
         let JointKind::Revolute { motor_enabled, .. } = &mut scene.joints[0].kind else {

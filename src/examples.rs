@@ -19,7 +19,7 @@ pub fn blank() -> Scene {
 
 pub fn starter() -> Scene {
     let mut scene = named("Playground");
-    add_ground(&mut scene, 8.0);
+    add_ground(&mut scene);
     let colors = [
         [83, 156, 214, 255],
         [224, 122, 95, 255],
@@ -49,7 +49,7 @@ pub fn starter() -> Scene {
 
 pub fn stack() -> Scene {
     let mut scene = named("Box Stack");
-    add_ground(&mut scene, 7.0);
+    add_ground(&mut scene);
     for row in 0..7 {
         for column in 0..(7 - row) {
             let mut body = Body::new(
@@ -83,6 +83,8 @@ pub fn pendulum() -> Scene {
         Vec2::new(0.0, 4.0),
     );
     rod.color = [83, 156, 214, 255];
+    rod.linear_velocity = Vec2::new(0.8, 0.0);
+    rod.angular_velocity = 0.8;
     let rod_id = rod.id;
     scene.bodies.push(rod);
     let mut ball = Body::new(
@@ -92,6 +94,8 @@ pub fn pendulum() -> Scene {
     );
     ball.color = [224, 122, 95, 255];
     ball.friction = 0.1;
+    ball.linear_velocity = Vec2::new(1.96, 0.0);
+    ball.angular_velocity = 0.8;
     let ball_id = ball.id;
     scene.bodies.push(ball);
     scene.joints.push(Joint {
@@ -121,7 +125,7 @@ pub fn pendulum() -> Scene {
 
 pub fn motorized_wheel() -> Scene {
     let mut scene = named("Motorized Wheel");
-    add_ground(&mut scene, 6.0);
+    add_ground(&mut scene);
     let mut wheel = Body::new(
         scene.next_id(),
         Shape::Circle { radius: 1.0 },
@@ -177,7 +181,7 @@ pub fn spring() -> Scene {
 
 pub fn stress() -> Scene {
     let mut scene = named("Stress Test — 500 Bodies");
-    add_ground(&mut scene, 12.0);
+    add_ground(&mut scene);
     for row in 0..25 {
         for column in 0..20 {
             let mut body = Body::new(
@@ -203,17 +207,17 @@ fn named(name: &str) -> Scene {
     }
 }
 
-fn add_ground(scene: &mut Scene, half_width: f32) {
+fn add_ground(scene: &mut Scene) {
     let mut ground = Body::new(
         scene.next_id(),
         Shape::Box {
-            half_extents: Vec2::new(half_width, 0.2),
+            half_extents: Vec2::new(250.0, 250.0),
         },
-        Vec2::new(0.0, -0.2),
+        Vec2::new(0.0, -250.0),
     );
     ground.name = "Ground".into();
     ground.body_type = BodyType::Static;
-    ground.color = [75, 84, 94, 255];
+    ground.color = [93, 206, 82, 255];
     ground.friction = 0.8;
     scene.bodies.push(ground);
 }
@@ -235,16 +239,19 @@ mod tests {
         ] {
             scene.validate().unwrap();
         }
-        let scene = blank();
-        let ground = &scene.bodies[0];
-        assert_eq!(ground.body_type, BodyType::Static);
-        assert_eq!(ground.color, [93, 206, 82, 255]);
-        assert_eq!(ground.position, Vec2::new(0.0, -250.0));
-        assert!(matches!(
-            ground.shape,
-            Shape::Box { half_extents } if half_extents == Vec2::new(250.0, 250.0)
-        ));
+        for scene in [blank(), starter(), stack(), motorized_wheel(), stress()] {
+            let ground = &scene.bodies[0];
+            assert_eq!(ground.body_type, BodyType::Static);
+            assert_eq!(ground.color, [93, 206, 82, 255]);
+            assert_eq!(ground.position, Vec2::new(0.0, -250.0));
+            assert!(matches!(
+                ground.shape,
+                Shape::Box { half_extents } if half_extents == Vec2::new(250.0, 250.0)
+            ));
+        }
         let scene = pendulum();
+        assert_eq!(scene.bodies[0].angular_velocity, 0.8);
+        assert_eq!(scene.bodies[1].linear_velocity, Vec2::new(1.96, 0.0));
         for joint in &scene.joints {
             let world_a = joint
                 .body_a

@@ -94,8 +94,8 @@ impl SandboxApp {
             } else {
                 "Draw something, then press Play. Choose a tool to see its hint.".into()
             },
-            show_grid: true,
-            snap: false,
+            show_grid: preferences.show_grid,
+            snap: preferences.snap,
             show_inspector: true,
             inspector_width: preferences.inspector_width,
             font_size,
@@ -157,6 +157,8 @@ impl SandboxApp {
             window_size: self.normal_window_size,
             maximized: self.window_maximized,
             button_color: self.button_color,
+            show_grid: self.show_grid,
+            snap: self.snap,
         };
         if let Err(error) = scene_io::save_preferences(&preferences) {
             self.status = error;
@@ -692,8 +694,11 @@ impl SandboxApp {
                 self.redo();
             }
             ui.separator();
-            ui.checkbox(&mut self.snap, "Snap");
-            ui.checkbox(&mut self.show_grid, "Grid");
+            let snap_changed = ui.checkbox(&mut self.snap, "Snap").changed();
+            let grid_changed = ui.checkbox(&mut self.show_grid, "Grid").changed();
+            if snap_changed || grid_changed {
+                self.save_preferences();
+            }
             if ui.button("Reset camera").clicked() {
                 self.camera = Camera::default();
             }

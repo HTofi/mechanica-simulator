@@ -12,6 +12,8 @@ pub struct Preferences {
     pub window_size: [f32; 2],
     pub maximized: bool,
     pub button_color: [u8; 4],
+    pub show_grid: bool,
+    pub snap: bool,
 }
 
 impl Default for Preferences {
@@ -22,6 +24,8 @@ impl Default for Preferences {
             window_size: [1280.0, 800.0],
             maximized: false,
             button_color: [40, 65, 52, 255],
+            show_grid: true,
+            snap: false,
         }
     }
 }
@@ -209,6 +213,8 @@ mod tests {
             window_size: [1440.0, 900.0],
             maximized: true,
             button_color: [32, 48, 72, 255],
+            show_grid: false,
+            snap: true,
         };
         save_preferences_to(&path, &preferences).unwrap();
         assert_eq!(load_preferences_from(&path), Some(preferences));
@@ -221,6 +227,8 @@ mod tests {
                 window_size: [1280.0, 800.0],
                 maximized: false,
                 button_color: [40, 65, 52, 255],
+                show_grid: true,
+                snap: false,
             })
         );
         fs::remove_file(path).unwrap();
