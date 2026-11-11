@@ -26,6 +26,12 @@ struct DragState {
     running: bool,
 }
 
+struct SelectionDrag {
+    start: Vec2,
+    current: Vec2,
+    dragged: bool,
+}
+
 #[derive(Clone)]
 enum PendingAction {
     New,
@@ -46,8 +52,9 @@ pub struct SandboxApp {
     camera: Camera,
     tool: Tool,
     tool_state: ToolState,
-    selected: Option<ObjectId>,
+    selected: Vec<ObjectId>,
     drag: Option<DragState>,
+    selection_drag: Option<SelectionDrag>,
     experiment: Option<Scene>,
     running: bool,
     speed: f32,
@@ -102,8 +109,9 @@ impl SandboxApp {
             camera,
             tool: Tool::Select,
             tool_state: ToolState::default(),
-            selected: None,
+            selected: Vec::new(),
             drag: None,
+            selection_drag: None,
             experiment: None,
             running: false,
             speed: 1.0,
@@ -196,8 +204,9 @@ impl SandboxApp {
         self.history.clear();
         self.plots.clear();
         traces::reset_traces(&mut self.traces, &self.scene, &self.physics, 0.0);
-        self.selected = None;
+        self.selected.clear();
         self.drag = None;
+        self.selection_drag = None;
         self.experiment = None;
         self.running = false;
         self.clock.reset();
@@ -279,6 +288,7 @@ impl SandboxApp {
         if self.running {
             self.running = false;
             self.drag = None;
+            self.selection_drag = None;
             self.physics.sync_scene(&mut self.scene, 1.0);
         } else {
             self.history.record(&self.scene);
@@ -288,6 +298,7 @@ impl SandboxApp {
                 self.clock.reset();
                 self.tool_state.clear();
                 self.drag = None;
+                self.selection_drag = None;
             }
             self.running = true;
         }
@@ -303,6 +314,8 @@ impl SandboxApp {
         }
         self.running = false;
         self.drag = None;
+        self.selection_drag = None;
+        self.selected.clear();
         self.tool_state.clear();
         self.clock.reset();
         for session in self.plots.values_mut() {
@@ -322,6 +335,7 @@ impl SandboxApp {
         }
         self.running = false;
         self.drag = None;
+        self.selection_drag = None;
         let removed = self.physics.step(&mut self.scene, None);
         let time = self.clock.simulation_time + f64::from(crate::physics::FIXED_DT);
         plotting::record_plots(&mut self.plots, &self.physics, time);
@@ -335,18 +349,14 @@ impl SandboxApp {
         if removed > 0 {
             self.status = format!("Removed {removed} object(s) beyond the kill radius");
         }
-        if self
-            .selected
-            .is_some_and(|id| self.scene.body(id).is_none())
-        {
-            self.selected = None;
-        }
+        self.selected.retain(|id| self.scene.body(*id).is_some());
         if self
             .drag
             .as_ref()
             .is_some_and(|drag| self.scene.body(drag.body).is_none())
         {
             self.drag = None;
+            self.selection_drag = None;
         }
         self.plots.retain(|id, _| self.scene.body(*id).is_some());
         self.traces
@@ -372,7 +382,7 @@ impl SandboxApp {
         }
         if let Some(scene) = self.history.undo(&self.scene) {
             self.scene = scene;
-            self.selected = None;
+            self.selected.clear();
             self.tool_state.clear();
             self.rebuild_after_edit();
             traces::reset_traces(
@@ -392,7 +402,7 @@ impl SandboxApp {
         }
         if let Some(scene) = self.history.redo(&self.scene) {
             self.scene = scene;
-            self.selected = None;
+            self.selected.clear();
             self.tool_state.clear();
             self.rebuild_after_edit();
             traces::reset_traces(
@@ -406,47 +416,87 @@ impl SandboxApp {
     }
 
     fn delete_selected(&mut self) {
-        let Some(id) = self.selected else {
+        if self.selected.is_empty() {
             return;
-        };
+        }
+        let removed: std::collections::HashSet<_> = self.selected.iter().copied().collect();
         self.record_edit();
-        self.plots.remove(&id);
-        self.scene.bodies.retain(|body| body.id != id);
+        self.plots.retain(|id, _| !removed.contains(id));
+        self.scene.bodies.retain(|body| !removed.contains(&body.id));
+        self.scene.joints.retain(|joint| {
+            !joint.body_a.is_some_and(|id| removed.contains(&id))
+                && !joint.body_b.is_some_and(|id| removed.contains(&id))
+        });
         self.scene
-            .joints
-            .retain(|joint| joint.body_a != Some(id) && joint.body_b != Some(id));
-        self.scene.tracers.retain(|tracer| tracer.body != id);
+            .tracers
+            .retain(|tracer| !removed.contains(&tracer.body));
         self.traces.retain(|trace_id, _| {
             self.scene
                 .tracers
                 .iter()
                 .any(|tracer| tracer.id == *trace_id)
         });
-        if self.drag.as_ref().is_some_and(|drag| drag.body == id) {
+        if self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| removed.contains(&drag.body))
+        {
             self.drag = None;
         }
         if self
             .tool_state
             .joint_first
-            .is_some_and(|endpoint| endpoint.body == Some(id))
+            .is_some_and(|endpoint| endpoint.body.is_some_and(|id| removed.contains(&id)))
         {
             self.tool_state.joint_first = None;
         }
-        self.selected = None;
+        self.selection_drag = None;
+        self.selected.clear();
         self.rebuild_after_edit();
     }
 
     fn duplicate_selected(&mut self) {
-        let Some(mut body) = self.selected.and_then(|id| self.scene.body(id)).cloned() else {
+        if self.selected.is_empty() {
+            return;
+        }
+        if self.running {
+            self.physics.sync_scene(&mut self.scene, 1.0);
+        }
+        self.record_edit();
+        self.selected = self
+            .scene
+            .duplicate_bodies(&self.selected, Vec2::new(0.5, 0.0));
+        self.selection_drag = None;
+        self.rebuild_after_edit();
+        traces::record_traces(
+            &mut self.traces,
+            &self.scene,
+            &self.physics,
+            self.clock.simulation_time,
+        );
+    }
+
+    fn finish_selection_drag(&mut self) {
+        let Some(selection) = self.selection_drag.take() else {
             return;
         };
-        self.record_edit();
-        body.id = self.scene.next_id();
-        body.name = format!("{} copy", body.name);
-        body.position += Vec2::new(0.5, 0.5);
-        self.selected = Some(body.id);
-        self.scene.bodies.push(body);
-        self.rebuild_after_edit();
+        if selection.dragged {
+            self.selected = self
+                .scene
+                .bodies
+                .iter()
+                .filter(|body| {
+                    crate::tools::drag_rect_contains(
+                        selection.start,
+                        selection.current,
+                        body.position,
+                    )
+                })
+                .map(|body| body.id)
+                .collect();
+        } else {
+            self.selected.clear();
+        }
     }
 
     fn snap(&self, point: Vec2) -> Vec2 {
@@ -522,7 +572,7 @@ impl SandboxApp {
         let mut body = Body::new(id, shape, center);
         body.color = self.fresh_color();
         self.scene.bodies.push(body);
-        self.selected = Some(id);
+        self.selected = vec![id];
         self.tool_state.clear();
         self.rebuild_after_edit();
         self.status = "Polygon created".into();
@@ -553,7 +603,7 @@ impl SandboxApp {
         let mut body = Body::new(id, shape, position);
         body.color = self.fresh_color();
         self.scene.bodies.push(body);
-        self.selected = Some(id);
+        self.selected = vec![id];
         self.rebuild_after_edit();
         self.tool_state.clear();
     }
@@ -604,7 +654,7 @@ impl SandboxApp {
             glue_marker_size: (self.tool == Tool::Glue)
                 .then_some(20.0 / self.camera.pixels_per_meter),
         });
-        self.selected = first.body.or(second.body);
+        self.selected = first.body.or(second.body).into_iter().collect();
         self.tool_state.clear();
         self.rebuild_after_edit();
         self.status = "Constraint created; select an attached body to tune or remove it".into();
@@ -641,7 +691,7 @@ impl SandboxApp {
             stroke_width: DEFAULT_TRACER_STROKE_WIDTH,
             duration: DEFAULT_TRACER_DURATION,
         });
-        self.selected = Some(body);
+        self.selected = vec![body];
         self.rebuild_after_edit();
         traces::record_traces(
             &mut self.traces,
@@ -684,7 +734,8 @@ impl SandboxApp {
         if input.1 {
             self.tool_state.clear();
             self.drag = None;
-            self.selected = None;
+            self.selection_drag = None;
+            self.selected.clear();
         }
         if input.2 && self.tool == Tool::Polygon {
             self.finish_polygon();
@@ -714,6 +765,7 @@ impl SandboxApp {
         if let Some(tool) = tool {
             self.tool = tool;
             self.tool_state.clear();
+            self.selection_drag = None;
         }
         if input.11 && input.12 {
             if context.input(|input| input.modifiers.shift) {
@@ -847,6 +899,7 @@ impl SandboxApp {
                     self.tool = tool;
                     self.tool_state.clear();
                     self.drag = None;
+                    self.selection_drag = None;
                 }
             }
         });
@@ -866,7 +919,13 @@ impl SandboxApp {
         egui::ScrollArea::vertical().show(ui, |ui| {
             let previous = self.scene.clone();
             let locked = self.running;
-            let result = inspector::show(ui, &mut self.scene, self.selected, locked);
+            let result = inspector::show(ui, &mut self.scene, &self.selected, locked);
+            if result.duplicate_selection {
+                self.duplicate_selected();
+            }
+            if result.delete_selection {
+                self.delete_selected();
+            }
             if let Some(id) = result.plot_body {
                 self.open_plot(id);
             }
@@ -887,15 +946,19 @@ impl SandboxApp {
                 || result.delete_tracer.is_some()
                 || result.freeze_body.is_some()
             {
-                let reset_body = self.selected.filter(|id| {
-                    let before = previous.body(*id);
-                    let after = self.scene.body(*id);
-                    before.is_some_and(|before| {
-                        after.is_some_and(|after| {
-                            before.position != after.position || before.rotation != after.rotation
-                        })
-                    })
-                });
+                let reset_body =
+                    (self.selected.len() == 1)
+                        .then(|| self.selected[0])
+                        .filter(|id| {
+                            let before = previous.body(*id);
+                            let after = self.scene.body(*id);
+                            before.is_some_and(|before| {
+                                after.is_some_and(|after| {
+                                    before.position != after.position
+                                        || before.rotation != after.rotation
+                                })
+                            })
+                        });
                 self.history.record(&previous);
                 self.dirty = true;
                 if let Some(id) = result.delete_joint {
@@ -972,9 +1035,12 @@ impl SandboxApp {
             ui.label(format!("{:.0} FPS", self.fps));
             if self.dirty {
                 ui.label(RichText::new("Unsaved").color(Color32::from_rgb(240, 190, 80)));
+            } else {
+                ui.label("Saved");
             }
+            ui.separator();
+            ui.add(egui::Label::new(&self.status).truncate());
         });
-        ui.label(&self.status);
     }
 
     fn show_canvas(&mut self, ui: &mut Ui) {
@@ -997,10 +1063,20 @@ impl SandboxApp {
                 traces: &self.traces,
                 time: self.clock.simulation_time,
             },
-            self.selected,
+            &self.selected,
             self.show_grid,
         );
-        renderer::draw_tool_preview(&painter, viewport, self.camera, self.tool, &self.tool_state);
+        let selection_preview = self.selection_drag.as_ref().map(|selection| ToolState {
+            start: Some(selection.start),
+            current: Some(selection.current),
+            ..ToolState::default()
+        });
+        let preview_state = if self.tool == Tool::Select {
+            selection_preview.as_ref().unwrap_or(&self.tool_state)
+        } else {
+            &self.tool_state
+        };
+        renderer::draw_tool_preview(&painter, viewport, self.camera, self.tool, preview_state);
         renderer::draw_scale_indicator(
             &painter,
             viewport,
@@ -1041,6 +1117,13 @@ impl SandboxApp {
                     self.scene.kill_radius,
                 );
             }
+        }
+        let primary_released = response.drag_stopped_by(PointerButton::Primary)
+            || ui
+                .ctx()
+                .input(|input| input.pointer.button_released(PointerButton::Primary));
+        if primary_released && self.tool == Tool::Select && self.selection_drag.is_some() {
+            self.finish_selection_drag();
         }
         let panning = response.dragged_by(PointerButton::Secondary);
         if panning {
@@ -1084,7 +1167,8 @@ impl SandboxApp {
                         .input(|input| input.pointer.button_pressed(PointerButton::Primary))
                 {
                     if let Some(id) = self.scene.hit_test(world) {
-                        self.selected = Some(id);
+                        self.selection_drag = None;
+                        self.selected = vec![id];
                         let (position, local_anchor) = {
                             let body = self.scene.body(id).unwrap();
                             (body.position, body.local_point(world))
@@ -1101,10 +1185,19 @@ impl SandboxApp {
                             running,
                         });
                     } else {
-                        self.selected = None;
+                        self.drag = None;
+                        self.selection_drag = Some(SelectionDrag {
+                            start: world,
+                            current: world,
+                            dragged: false,
+                        });
                     }
                 }
                 if response.dragged_by(PointerButton::Primary) {
+                    if let Some(selection) = self.selection_drag.as_mut() {
+                        selection.current = world;
+                        selection.dragged = true;
+                    }
                     let drag_data = self
                         .drag
                         .as_ref()
@@ -1120,11 +1213,7 @@ impl SandboxApp {
                         }
                     }
                 }
-                if response.drag_stopped_by(PointerButton::Primary)
-                    || ui
-                        .ctx()
-                        .input(|input| input.pointer.button_released(PointerButton::Primary))
-                {
+                if primary_released {
                     if let Some((id, offset)) = self
                         .drag
                         .as_ref()
@@ -1164,7 +1253,7 @@ impl SandboxApp {
                 if response.clicked()
                     && let Some(id) = self.scene.hit_test(world)
                 {
-                    self.selected = Some(id);
+                    self.selected = vec![id];
                     self.delete_selected();
                 }
             }
@@ -1301,6 +1390,7 @@ impl SandboxApp {
                 ui.label("3. Pause to edit the current setup; Play resumes from your changes.");
                 ui.label("4. Undo and redo move through edits and paused simulation states.");
                 ui.label("5. Reset always returns to the original pre-simulation setup.");
+                ui.label("Drag empty space to select multiple objects, then use Inspector group actions.");
                 ui.separator();
                 egui::Grid::new("shortcuts").num_columns(2).show(ui, |ui| {
                     for (key, action) in [
@@ -1309,8 +1399,8 @@ impl SandboxApp {
                             "Select / Box / Circle / Polygon / Axle / Spring / Glue / Tracer",
                         ),
                         ("Space", "Play or pause"),
-                        ("Delete", "Delete selected body"),
-                        ("Ctrl+D", "Duplicate selected body"),
+                        ("Delete", "Delete selected objects"),
+                        ("Ctrl+D", "Duplicate selected objects 0.5 m right"),
                         ("Ctrl+Z / Ctrl+Shift+Z", "Undo / redo edits and paused states"),
                         ("Ctrl+N / Ctrl+O / Ctrl+S", "New / open / save"),
                         ("Mouse wheel", "Zoom at pointer"),
@@ -1433,7 +1523,7 @@ impl eframe::App for SandboxApp {
         let context = ui.ctx().clone();
         let bounds = ui.max_rect();
         let top_height = 20.0 + self.font_size * 1.5;
-        let bottom_height = 36.0 + self.font_size * 1.375;
+        let bottom_height = 20.0 + self.font_size * 1.5;
         let rail_width = 28.0;
         let divider_width = 6.0;
         let available_width = (bounds.width() - rail_width - divider_width).max(0.0);

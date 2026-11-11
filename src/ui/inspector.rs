@@ -7,6 +7,8 @@ use eframe::egui::{Color32, ComboBox, DragValue, Grid, RichText, Ui};
 #[derive(Default)]
 pub struct InspectorResult {
     pub changed: bool,
+    pub duplicate_selection: bool,
+    pub delete_selection: bool,
     pub delete_joint: Option<ObjectId>,
     pub delete_tracer: Option<ObjectId>,
     pub clear_trace: Option<ObjectId>,
@@ -17,13 +19,34 @@ pub struct InspectorResult {
 pub fn show(
     ui: &mut Ui,
     scene: &mut Scene,
-    selected: Option<ObjectId>,
+    selected: &[ObjectId],
     locked: bool,
 ) -> InspectorResult {
     let mut result = InspectorResult::default();
     ui.heading("Inspector");
     ui.separator();
-    if let Some(body) = selected.and_then(|id| scene.body_mut(id)) {
+    if !selected.is_empty() {
+        ui.label(RichText::new("Selection").strong());
+        ui.horizontal(|ui| {
+            if ui.button("Duplicate").clicked() {
+                result.duplicate_selection = true;
+            }
+            if ui.button("Delete").clicked() {
+                result.delete_selection = true;
+            }
+        });
+        if selected.len() > 1 {
+            ui.label(format!("{} bodies selected", selected.len()));
+            ui.label("Use the group actions above to duplicate or delete the selection.");
+        }
+        ui.separator();
+    }
+    let selected_body = if selected.len() == 1 {
+        selected.first().copied()
+    } else {
+        None
+    };
+    if let Some(body) = selected_body.and_then(|id| scene.body_mut(id)) {
         let [red, green, blue] = body.shape.icon_color();
         ui.horizontal(|ui| {
             ui.label(
@@ -167,7 +190,7 @@ pub fn show(
         }
         ui.label(format!("Estimated mass: {:.2} kg", body.mass()));
         ui.label(format!("Speed: {:.2} m/s", body.linear_velocity.length()));
-    } else {
+    } else if selected.len() <= 1 {
         ui.label("Scene");
         ui.scope(|ui| {
             result.changed |= ui.text_edit_singleline(&mut scene.name).changed();
@@ -213,7 +236,7 @@ pub fn show(
         ));
     }
 
-    if let Some(id) = selected {
+    if let Some(id) = selected_body {
         let attached: Vec<_> = scene
             .joints
             .iter()

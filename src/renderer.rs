@@ -54,7 +54,7 @@ pub fn draw_scene(
     camera: Camera,
     scene: &Scene,
     trails: TrailView<'_>,
-    selected: Option<ObjectId>,
+    selected: &[ObjectId],
     show_grid: bool,
 ) {
     if show_grid {
@@ -68,7 +68,7 @@ pub fn draw_scene(
         );
     }
     for body in &scene.bodies {
-        draw_body(painter, viewport, camera, body, selected == Some(body.id));
+        draw_body(painter, viewport, camera, body, selected.contains(&body.id));
     }
     for joint in &scene.joints {
         let a = endpoint_world(scene, joint.body_a, joint.anchor_a);
@@ -182,6 +182,15 @@ pub fn draw_tool_preview(
         let a = camera.world_to_screen(viewport, start);
         let b = camera.world_to_screen(viewport, current);
         match tool {
+            Tool::Select => {
+                painter.rect(
+                    Rect::from_two_pos(a, b),
+                    0.0,
+                    Color32::from_rgba_unmultiplied(255, 145, 0, 25),
+                    Stroke::new(1.5, SELECTED),
+                    eframe::egui::StrokeKind::Inside,
+                );
+            }
             Tool::Box => {
                 let rect = Rect::from_two_pos(a, b);
                 painter.rect(

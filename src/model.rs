@@ -424,6 +424,67 @@ impl Scene {
             .map(|body| body.id)
     }
 
+    pub fn duplicate_bodies(&mut self, selected: &[ObjectId], offset: Vec2) -> Vec<ObjectId> {
+        let mut next_id = self.next_id();
+        let mut id_map = Vec::new();
+        let mut bodies = Vec::new();
+        for body in &self.bodies {
+            if !selected.contains(&body.id) {
+                continue;
+            }
+            let mut clone = body.clone();
+            clone.id = next_id;
+            clone.position += offset;
+            id_map.push((body.id, next_id));
+            bodies.push(clone);
+            next_id += 1;
+        }
+        if bodies.is_empty() {
+            return Vec::new();
+        }
+
+        let new_ids = bodies.iter().map(|body| body.id).collect();
+        let remap = |id| {
+            id_map
+                .iter()
+                .find(|(original, _)| *original == id)
+                .map(|(_, duplicate)| *duplicate)
+        };
+        let joints = self
+            .joints
+            .iter()
+            .filter_map(|joint| {
+                let (Some(body_a), Some(body_b)) =
+                    (joint.body_a.and_then(remap), joint.body_b.and_then(remap))
+                else {
+                    return None;
+                };
+                let mut clone = joint.clone();
+                clone.id = next_id;
+                clone.body_a = Some(body_a);
+                clone.body_b = Some(body_b);
+                next_id += 1;
+                Some(clone)
+            })
+            .collect::<Vec<_>>();
+        let tracers = self
+            .tracers
+            .iter()
+            .filter_map(|tracer| {
+                let mut clone = tracer.clone();
+                clone.body = remap(tracer.body)?;
+                clone.id = next_id;
+                next_id += 1;
+                Some(clone)
+            })
+            .collect::<Vec<_>>();
+
+        self.bodies.extend(bodies);
+        self.joints.extend(joints);
+        self.tracers.extend(tracers);
+        new_ids
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.version != SCENE_VERSION {
             return Err(format!(
@@ -851,6 +912,227 @@ mod tests {
         assert_eq!(scene.hit_test(Vec2::ZERO), Some(2));
         assert_eq!(scene.hit_test_excluding(Vec2::ZERO, 2), Some(1));
         assert_eq!(scene.hit_test_excluding(Vec2::ZERO, 1), Some(2));
+    }
+
+    #[test]
+    fn duplicate_bodies_preserves_attributes_and_uses_scene_order() {
+        let mut scene = Scene::default();
+        let mut first = Body::new(
+            2,
+            Shape::Polygon {
+                vertices: vec![
+                    Vec2::new(-1.0, -0.5),
+                    Vec2::new(1.0, -0.5),
+                    Vec2::new(0.5, 1.0),
+                    Vec2::new(-0.75, 0.75),
+                ],
+            },
+            Vec2::new(2.0, 3.0),
+        );
+        first.name = "Named assembly part".into();
+        first.body_type = BodyType::Static;
+        first.rotation = 0.73;
+        first.linear_velocity = Vec2::new(4.0, -5.0);
+        first.angular_velocity = -1.25;
+        first.density = 2.5;
+        first.friction = 0.85;
+        first.restitution = 0.65;
+        first.color = [12, 34, 56, 78];
+        first.ccd = true;
+        let external = Body::new(7, Shape::Circle { radius: 0.75 }, Vec2::new(8.0, 9.0));
+        let mut second = Body::new(
+            4,
+            Shape::Box {
+                half_extents: Vec2::new(0.25, 1.5),
+            },
+            Vec2::new(-3.0, 6.0),
+        );
+        second.name = "Second custom name".into();
+        second.rotation = -0.4;
+        second.linear_velocity = Vec2::new(-2.0, 7.0);
+        second.angular_velocity = 3.5;
+        second.color = [90, 80, 70, 60];
+        scene.bodies = vec![first.clone(), external, second.clone()];
+        scene.tracers.push(Tracer {
+            id: 40,
+            body: 7,
+            local_anchor: Vec2::new(0.1, 0.2),
+            color: [1, 2, 3, 4],
+            stroke_width: 2.0,
+            duration: 3.0,
+        });
+        let original = scene.clone();
+        let offset = Vec2::new(10.0, -20.0);
+
+        let new_ids = scene.duplicate_bodies(&[4, 999, 2, 4], offset);
+
+        assert_eq!(new_ids, vec![41, 42]);
+        assert_eq!(scene.bodies.len(), 5);
+        assert_eq!(scene.bodies[..3], original.bodies);
+        assert_eq!(scene.tracers, original.tracers);
+        for (mut expected, id) in [first, second].into_iter().zip(new_ids) {
+            expected.id = id;
+            expected.position += offset;
+            assert_eq!(scene.body(id), Some(&expected));
+        }
+        assert_eq!(scene.next_id(), 43);
+        scene.validate().unwrap();
+    }
+
+    #[test]
+    fn duplicate_bodies_remaps_only_internal_joints_and_selected_tracers() {
+        let mut scene = Scene {
+            bodies: vec![
+                Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO),
+                Body::new(
+                    2,
+                    Shape::Box {
+                        half_extents: Vec2::new(1.0, 0.5),
+                    },
+                    Vec2::new(2.0, 0.0),
+                ),
+                Body::new(3, Shape::Circle { radius: 0.25 }, Vec2::new(4.0, 0.0)),
+            ],
+            joints: vec![
+                Joint {
+                    id: 4,
+                    body_a: Some(1),
+                    body_b: Some(2),
+                    anchor_a: Vec2::new(0.2, -0.3),
+                    anchor_b: Vec2::new(-0.4, 0.5),
+                    kind: JointKind::Fixed,
+                    color: [11, 22, 33, 44],
+                    glue_marker_size: Some(0.075),
+                },
+                Joint {
+                    id: 5,
+                    body_a: Some(1),
+                    body_b: Some(3),
+                    anchor_a: Vec2::new(0.6, 0.7),
+                    anchor_b: Vec2::new(0.8, 0.9),
+                    kind: JointKind::Revolute {
+                        motor_enabled: true,
+                        motor_speed: 2.5,
+                        motor_torque: 8.0,
+                    },
+                    color: [55, 66, 77, 88],
+                    glue_marker_size: None,
+                },
+                Joint {
+                    id: 6,
+                    body_a: Some(2),
+                    body_b: None,
+                    anchor_a: Vec2::new(-0.1, 0.2),
+                    anchor_b: Vec2::new(0.3, -0.4),
+                    kind: JointKind::Spring {
+                        rest_length: 1.2,
+                        stiffness: 30.0,
+                        damping: 4.0,
+                    },
+                    color: [99, 111, 122, 133],
+                    glue_marker_size: None,
+                },
+            ],
+            tracers: vec![
+                Tracer {
+                    id: 10,
+                    body: 1,
+                    local_anchor: Vec2::new(0.15, -0.25),
+                    color: [101, 102, 103, 104],
+                    stroke_width: 3.5,
+                    duration: 15.0,
+                },
+                Tracer {
+                    id: 11,
+                    body: 3,
+                    local_anchor: Vec2::new(0.35, 0.45),
+                    color: [105, 106, 107, 108],
+                    stroke_width: 4.5,
+                    duration: 25.0,
+                },
+                Tracer {
+                    id: 12,
+                    body: 2,
+                    local_anchor: Vec2::new(-0.55, 0.65),
+                    color: [109, 110, 111, 112],
+                    stroke_width: 5.5,
+                    duration: 35.0,
+                },
+            ],
+            ..Scene::default()
+        };
+        let original = scene.clone();
+
+        let new_ids = scene.duplicate_bodies(&[1, 2], Vec2::new(5.0, 6.0));
+
+        assert_eq!(new_ids, vec![13, 14]);
+        assert_eq!(scene.bodies[..3], original.bodies);
+        assert_eq!(scene.joints[..3], original.joints);
+        assert_eq!(scene.tracers[..3], original.tracers);
+        assert_eq!(scene.joints.len(), 4);
+        assert_eq!(scene.tracers.len(), 5);
+        let mut expected_joint = original.joints[0].clone();
+        expected_joint.id = 15;
+        expected_joint.body_a = Some(13);
+        expected_joint.body_b = Some(14);
+        assert_eq!(scene.joints[3], expected_joint);
+        let mut expected_first_tracer = original.tracers[0].clone();
+        expected_first_tracer.id = 16;
+        expected_first_tracer.body = 13;
+        let mut expected_second_tracer = original.tracers[2].clone();
+        expected_second_tracer.id = 17;
+        expected_second_tracer.body = 14;
+        assert_eq!(scene.tracers[3], expected_first_tracer);
+        assert_eq!(scene.tracers[4], expected_second_tracer);
+        assert!(scene.joints[3..].iter().all(|joint| {
+            new_ids.contains(&joint.body_a.unwrap()) && new_ids.contains(&joint.body_b.unwrap())
+        }));
+        assert!(
+            scene.tracers[3..]
+                .iter()
+                .all(|tracer| new_ids.contains(&tracer.body))
+        );
+        scene.validate().unwrap();
+    }
+
+    #[test]
+    fn duplicate_bodies_ignores_empty_and_invalid_selections() {
+        let mut scene = Scene::default();
+        scene
+            .bodies
+            .push(Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO));
+        scene.joints.push(Joint {
+            id: 2,
+            body_a: Some(1),
+            body_b: None,
+            anchor_a: Vec2::ZERO,
+            anchor_b: Vec2::new(0.0, 1.0),
+            kind: JointKind::Revolute {
+                motor_enabled: false,
+                motor_speed: 0.0,
+                motor_torque: 0.0,
+            },
+            color: default_joint_color(),
+            glue_marker_size: None,
+        });
+        scene.tracers.push(Tracer {
+            id: 3,
+            body: 1,
+            local_anchor: Vec2::ZERO,
+            color: default_tracer_color(),
+            stroke_width: DEFAULT_TRACER_STROKE_WIDTH,
+            duration: DEFAULT_TRACER_DURATION,
+        });
+        let original = scene.clone();
+
+        assert!(scene.duplicate_bodies(&[], Vec2::new(1.0, 2.0)).is_empty());
+        assert_eq!(scene, original);
+        assert!(
+            scene
+                .duplicate_bodies(&[99, 100], Vec2::new(1.0, 2.0))
+                .is_empty()
+        );
+        assert_eq!(scene, original);
     }
 
     #[test]

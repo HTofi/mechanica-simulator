@@ -85,7 +85,7 @@ impl Tool {
     pub fn hint(self) -> &'static str {
         match self {
             Self::Select => {
-                "Click to select. Drag objects; while playing, the mouse acts like a spring."
+                "Click and drag bodies. Drag empty space to select multiple objects; while playing, the mouse acts like a spring."
             }
             Self::Box => "Drag to draw a box. Hold Shift for a square.",
             Self::Circle => "Drag from the center to set the radius.",
@@ -125,6 +125,14 @@ impl ToolState {
     }
 }
 
+pub fn drag_rect_contains(start: Vec2, current: Vec2, point: Vec2) -> bool {
+    let min_x = start.x.min(current.x);
+    let max_x = start.x.max(current.x);
+    let min_y = start.y.min(current.y);
+    let max_y = start.y.max(current.y);
+    (min_x..=max_x).contains(&point.x) && (min_y..=max_y).contains(&point.y)
+}
+
 pub fn snap_to_grid(point: Vec2, spacing: f32) -> Vec2 {
     Vec2::new(
         (point.x / spacing).round() * spacing,
@@ -135,6 +143,16 @@ pub fn snap_to_grid(point: Vec2, spacing: f32) -> Vec2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_rectangles_work_in_both_directions() {
+        let start = Vec2::new(2.0, -1.0);
+        let current = Vec2::new(-2.0, 3.0);
+        assert!(drag_rect_contains(start, current, Vec2::ZERO));
+        assert!(drag_rect_contains(start, current, Vec2::new(-2.0, 3.0)));
+        assert!(drag_rect_contains(current, start, Vec2::new(2.0, -1.0)));
+        assert!(!drag_rect_contains(start, current, Vec2::new(2.1, 0.0)));
+    }
 
     #[test]
     fn snapping_uses_the_visible_grid_spacing() {
