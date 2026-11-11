@@ -1,7 +1,11 @@
 use crate::camera::Camera;
-use crate::model::{Body, JointKind, ObjectId, Scene, Shape, Vec2, triangulate_polygon};
+use crate::model::{
+    Body, DEFAULT_GLUE_MARKER_SIZE, JointKind, ObjectId, Scene, Shape, Vec2, triangulate_polygon,
+};
 use crate::tools::{Tool, ToolState};
+use crate::traces::{TraceSession, faded_color};
 use eframe::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape as EguiShape, Stroke, pos2};
+use std::collections::HashMap;
 
 const GRID: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 110);
 const AXIS: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 190);
@@ -39,11 +43,17 @@ fn mix_color(a: Color32, b: Color32, amount: f32) -> Color32 {
     )
 }
 
+pub struct TrailView<'a> {
+    pub traces: &'a HashMap<ObjectId, TraceSession>,
+    pub time: f64,
+}
+
 pub fn draw_scene(
     painter: &Painter,
     viewport: Rect,
     camera: Camera,
     scene: &Scene,
+    trails: TrailView<'_>,
     selected: Option<ObjectId>,
     show_grid: bool,
 ) {
@@ -85,15 +95,78 @@ pub fn draw_scene(
                     joint.color[3],
                 );
                 painter.line_segment([a, b], Stroke::new(4.0, color));
+                let marker_size = glue_marker_size_pixels(
+                    joint.glue_marker_size.unwrap_or(DEFAULT_GLUE_MARKER_SIZE),
+                    camera.pixels_per_meter,
+                );
                 for endpoint in [a, b] {
                     painter.rect_filled(
-                        Rect::from_center_size(endpoint, eframe::egui::vec2(8.0, 8.0)),
-                        2.0,
+                        Rect::from_center_size(
+                            endpoint,
+                            eframe::egui::vec2(marker_size, marker_size),
+                        ),
+                        (marker_size * 0.1).min(2.0),
                         color,
                     );
                 }
             }
         }
+    }
+    for tracer in &scene.tracers {
+        let Some(session) = trails.traces.get(&tracer.id) else {
+            continue;
+        };
+        let rendered_endpoint = scene
+            .body(tracer.body)
+            .map(|body| body.world_point(tracer.local_anchor));
+        let mut mesh = Mesh::default();
+        for (index, (a, b)) in session
+            .points
+            .iter()
+            .zip(session.points.iter().skip(1))
+            .enumerate()
+        {
+            let color_a = faded_color(tracer, trails.time, a.time);
+            let color_b = faded_color(tracer, trails.time, b.time);
+            if color_a[3] == 0 && color_b[3] == 0 {
+                continue;
+            }
+            let b_position = if index + 2 == session.points.len() {
+                rendered_endpoint.unwrap_or(b.position)
+            } else {
+                b.position
+            };
+            add_trace_segment(
+                &mut mesh,
+                camera.world_to_screen(viewport, a.position),
+                camera.world_to_screen(viewport, b_position),
+                tracer.stroke_width,
+                Color32::from_rgba_unmultiplied(color_a[0], color_a[1], color_a[2], color_a[3]),
+                Color32::from_rgba_unmultiplied(color_b[0], color_b[1], color_b[2], color_b[3]),
+            );
+        }
+        if !mesh.indices.is_empty() {
+            painter.add(EguiShape::mesh(mesh));
+        }
+    }
+    for tracer in &scene.tracers {
+        let Some(body) = scene.body(tracer.body) else {
+            continue;
+        };
+        let center = camera.world_to_screen(viewport, body.world_point(tracer.local_anchor));
+        let color = Color32::from_rgba_unmultiplied(
+            tracer.color[0],
+            tracer.color[1],
+            tracer.color[2],
+            tracer.color[3],
+        );
+        let radius = (tracer.stroke_width * 0.5).clamp(3.0, 12.0);
+        painter.circle_filled(center, radius, color);
+        painter.circle_stroke(
+            center,
+            radius,
+            Stroke::new(1.5, Color32::from_rgb(25, 29, 34)),
+        );
     }
 }
 
@@ -253,6 +326,37 @@ fn draw_spring(painter: &Painter, a: Pos2, b: Pos2, pixels_per_meter: f32, color
     }
 }
 
+fn add_trace_segment(
+    mesh: &mut Mesh,
+    a: Pos2,
+    b: Pos2,
+    width: f32,
+    color_a: Color32,
+    color_b: Color32,
+) {
+    let delta = b - a;
+    let length = delta.length();
+    if length <= f32::EPSILON {
+        return;
+    }
+    let normal = eframe::egui::vec2(-delta.y, delta.x) * (width * 0.5 / length);
+    let base = mesh.vertices.len() as u32;
+    for (position, color) in [
+        (a + normal, color_a),
+        (a - normal, color_a),
+        (b + normal, color_b),
+        (b - normal, color_b),
+    ] {
+        mesh.colored_vertex(position, color);
+    }
+    mesh.add_triangle(base, base + 1, base + 2);
+    mesh.add_triangle(base + 1, base + 3, base + 2);
+}
+
+fn glue_marker_size_pixels(world_size: f32, pixels_per_meter: f32) -> f32 {
+    world_size * pixels_per_meter
+}
+
 fn endpoint_world(scene: &Scene, id: Option<ObjectId>, anchor: Vec2) -> Option<Vec2> {
     match id {
         Some(id) => scene.body(id).map(|body| body.world_point(anchor)),
@@ -406,6 +510,52 @@ mod tests {
         assert!(horizontal.len() > 1);
         assert!(vertical.windows(2).all(|pair| pair[0].0 < pair[1].0));
         assert!(horizontal.windows(2).all(|pair| pair[0].0 > pair[1].0));
+    }
+
+    #[test]
+    fn subpixel_trace_segments_keep_continuous_mesh_geometry() {
+        let mut mesh = Mesh::default();
+        add_trace_segment(
+            &mut mesh,
+            Pos2::new(10.0, 10.0),
+            Pos2::new(10.01, 10.0),
+            10.0,
+            Color32::RED,
+            Color32::BLUE,
+        );
+        assert_eq!(mesh.vertices.len(), 4);
+        assert_eq!(mesh.indices.len(), 6);
+        let top = mesh
+            .vertices
+            .iter()
+            .map(|vertex| vertex.pos.y)
+            .fold(f32::INFINITY, f32::min);
+        let bottom = mesh
+            .vertices
+            .iter()
+            .map(|vertex| vertex.pos.y)
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!((bottom - top - 10.0).abs() < 0.0001);
+
+        add_trace_segment(
+            &mut mesh,
+            Pos2::new(10.0, 10.0),
+            Pos2::new(10.0, 10.0),
+            10.0,
+            Color32::RED,
+            Color32::RED,
+        );
+        assert_eq!(mesh.vertices.len(), 4);
+    }
+
+    #[test]
+    fn glue_markers_start_at_twenty_pixels_and_follow_zoom() {
+        let placement_zoom = 40.0;
+        let world_size = 20.0 / placement_zoom;
+        assert_eq!(glue_marker_size_pixels(world_size, 40.0), 20.0);
+        assert_eq!(glue_marker_size_pixels(world_size, 80.0), 40.0);
+        assert_eq!(glue_marker_size_pixels(world_size, 20.0), 10.0);
+        assert!((glue_marker_size_pixels(DEFAULT_GLUE_MARKER_SIZE, 165.0) - 19.8).abs() < 0.0001);
     }
 
     #[test]

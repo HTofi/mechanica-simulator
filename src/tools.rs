@@ -9,11 +9,12 @@ pub enum Tool {
     Axle,
     Spring,
     Glue,
+    Tracer,
     Delete,
 }
 
 impl Tool {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Select,
         Self::Box,
         Self::Circle,
@@ -21,6 +22,7 @@ impl Tool {
         Self::Axle,
         Self::Spring,
         Self::Glue,
+        Self::Tracer,
         Self::Delete,
     ];
 
@@ -33,6 +35,7 @@ impl Tool {
             Self::Axle => "Axle",
             Self::Spring => "Spring",
             Self::Glue => "Glue",
+            Self::Tracer => "Tracer",
             Self::Delete => "Delete",
         }
     }
@@ -46,6 +49,7 @@ impl Tool {
             Self::Axle => "⊙",
             Self::Spring => "∿",
             Self::Glue => "▣",
+            Self::Tracer => "✎",
             Self::Delete => "×",
         }
     }
@@ -59,6 +63,7 @@ impl Tool {
             Self::Axle => [255, 205, 80],
             Self::Spring => [90, 225, 190],
             Self::Glue => [200, 170, 255],
+            Self::Tracer => [80, 220, 220],
             Self::Delete => [255, 110, 120],
         }
     }
@@ -72,6 +77,7 @@ impl Tool {
             Self::Axle => "A",
             Self::Spring => "S",
             Self::Glue => "G",
+            Self::Tracer => "T",
             Self::Delete => "Del",
         }
     }
@@ -91,7 +97,10 @@ impl Tool {
             }
             Self::Spring => "Click two bodies, or a body and empty space, to attach a spring.",
             Self::Glue => "Click a body to glue it to the body underneath or the background.",
-            Self::Delete => "Click an object to delete it and any attached joints.",
+            Self::Tracer => {
+                "Click a body to trace the clicked point; the tracer follows its rotation."
+            }
+            Self::Delete => "Click an object to delete it and any attached joints and tracers.",
         }
     }
 }

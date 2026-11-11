@@ -210,6 +210,9 @@ impl Physics {
                 !joint.body_a.is_some_and(|id| removed.contains(&id))
                     && !joint.body_b.is_some_and(|id| removed.contains(&id))
             });
+            scene
+                .tracers
+                .retain(|tracer| !removed.contains(&tracer.body));
         }
         removed.len()
     }
@@ -233,6 +236,11 @@ impl Physics {
 
     pub fn rigid_body(&self, id: ObjectId) -> Option<&RigidBody> {
         self.world.bodies.get(*self.handles.get(&id)?)
+    }
+
+    pub fn world_point(&self, id: ObjectId, local_anchor: Vec2) -> Option<Vec2> {
+        let body = self.rigid_body(id)?;
+        Some(vec2(body.position().transform_point(vector(local_anchor))))
     }
 
     pub fn freeze_body(&mut self, id: ObjectId) {
@@ -629,6 +637,7 @@ mod tests {
             anchor_b: Vec2::new(-0.5, 0.0),
             kind: JointKind::Fixed,
             color: [200, 170, 255, 255],
+            glue_marker_size: Some(0.25),
         });
         let mut physics = Physics::new(&scene);
         for _ in 0..120 {
@@ -645,13 +654,22 @@ mod tests {
     }
 
     #[test]
-    fn kill_radius_removes_body_and_attached_joints() {
+    fn kill_radius_removes_body_and_attached_constraints() {
         let mut scene = crate::examples::pendulum();
         scene.kill_radius = Some(1.0);
+        scene.tracers.push(crate::model::Tracer {
+            id: scene.next_id(),
+            body: 2,
+            local_anchor: Vec2::ZERO,
+            color: [50, 175, 180, 255],
+            stroke_width: 2.0,
+            duration: 10.0,
+        });
         let mut physics = Physics::new(&scene);
         assert_eq!(physics.step(&mut scene, None), 2);
         assert!(scene.bodies.is_empty());
         assert!(scene.joints.is_empty());
+        assert!(scene.tracers.is_empty());
         assert!(physics.rigid_body(1).is_none());
     }
 

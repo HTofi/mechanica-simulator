@@ -2,13 +2,15 @@ use crate::camera::Camera;
 use crate::commands::History;
 use crate::examples;
 use crate::model::{
-    Body, Joint, JointKind, ObjectId, Scene, Shape, Vec2, polygon_centroid, signed_area,
+    Body, DEFAULT_TRACER_DURATION, DEFAULT_TRACER_STROKE_WIDTH, Joint, JointKind, ObjectId, Scene,
+    Shape, Tracer, Vec2, polygon_centroid, signed_area,
 };
 use crate::physics::{MouseDrag, Physics, SimulationClock};
 use crate::plotting::{self, PlotSession};
 use crate::renderer;
 use crate::scene_io;
 use crate::tools::{Endpoint, Tool, ToolState};
+use crate::traces::{self, TraceSession};
 use crate::ui::{inspector, plot};
 use eframe::egui::{
     self, Align, Color32, ComboBox, Key, Layout, PointerButton, Pos2, Rect, RichText, Sense, Ui,
@@ -38,6 +40,7 @@ pub struct SandboxApp {
     physics: Physics,
     history: History,
     plots: HashMap<ObjectId, PlotSession>,
+    traces: HashMap<ObjectId, TraceSession>,
     preferred_solver_iterations: u32,
     preferred_substeps: u32,
     preferred_length_unit: f32,
@@ -86,11 +89,14 @@ impl SandboxApp {
         }
         let physics = Physics::new(&scene);
         let camera = scene.camera.map(Camera::from).unwrap_or_default();
+        let mut traces = HashMap::new();
+        traces::reset_traces(&mut traces, &scene, &physics, 0.0);
         Self {
             scene,
             physics,
             history: History::default(),
             plots: HashMap::new(),
+            traces,
             preferred_solver_iterations: preferences.solver_iterations,
             preferred_substeps: preferences.substeps,
             preferred_length_unit: preferences.length_unit,
@@ -190,6 +196,7 @@ impl SandboxApp {
         self.physics = Physics::new(&self.scene);
         self.history.clear();
         self.plots.clear();
+        traces::reset_traces(&mut self.traces, &self.scene, &self.physics, 0.0);
         self.selected = None;
         self.drag = None;
         self.experiment = None;
@@ -303,6 +310,7 @@ impl SandboxApp {
             session.clear(0.0);
         }
         plotting::record_plots(&mut self.plots, &self.physics, 0.0);
+        traces::reset_traces(&mut self.traces, &self.scene, &self.physics, 0.0);
         self.status = "Returned to the original experiment setup".into();
     }
 
@@ -318,6 +326,7 @@ impl SandboxApp {
         let removed = self.physics.step(&mut self.scene, None);
         let time = self.clock.simulation_time + f64::from(crate::physics::FIXED_DT);
         plotting::record_plots(&mut self.plots, &self.physics, time);
+        traces::record_traces(&mut self.traces, &self.scene, &self.physics, time);
         self.physics.sync_scene(&mut self.scene, 1.0);
         self.clock.stepped();
         self.finish_culling(removed);
@@ -341,6 +350,8 @@ impl SandboxApp {
             self.drag = None;
         }
         self.plots.retain(|id, _| self.scene.body(*id).is_some());
+        self.traces
+            .retain(|id, _| self.scene.tracers.iter().any(|tracer| tracer.id == *id));
     }
 
     fn record_edit(&mut self) {
@@ -365,6 +376,12 @@ impl SandboxApp {
             self.selected = None;
             self.tool_state.clear();
             self.rebuild_after_edit();
+            traces::reset_traces(
+                &mut self.traces,
+                &self.scene,
+                &self.physics,
+                self.clock.simulation_time,
+            );
             self.dirty = true;
         }
     }
@@ -379,6 +396,12 @@ impl SandboxApp {
             self.selected = None;
             self.tool_state.clear();
             self.rebuild_after_edit();
+            traces::reset_traces(
+                &mut self.traces,
+                &self.scene,
+                &self.physics,
+                self.clock.simulation_time,
+            );
             self.dirty = true;
         }
     }
@@ -393,6 +416,13 @@ impl SandboxApp {
         self.scene
             .joints
             .retain(|joint| joint.body_a != Some(id) && joint.body_b != Some(id));
+        self.scene.tracers.retain(|tracer| tracer.body != id);
+        self.traces.retain(|trace_id, _| {
+            self.scene
+                .tracers
+                .iter()
+                .any(|tracer| tracer.id == *trace_id)
+        });
         if self.drag.as_ref().is_some_and(|drag| drag.body == id) {
             self.drag = None;
         }
@@ -454,6 +484,10 @@ impl SandboxApp {
                     joint.color[0] == color[0]
                         && joint.color[1] == color[1]
                         && joint.color[2] == color[2]
+                }) && !self.scene.tracers.iter().any(|tracer| {
+                    tracer.color[0] == color[0]
+                        && tracer.color[1] == color[1]
+                        && tracer.color[2] == color[2]
                 })
             })
             .collect();
@@ -568,6 +602,8 @@ impl SandboxApp {
             anchor_b,
             kind,
             color: self.fresh_color(),
+            glue_marker_size: (self.tool == Tool::Glue)
+                .then_some(20.0 / self.camera.pixels_per_meter),
         });
         self.selected = first.body.or(second.body);
         self.tool_state.clear();
@@ -591,6 +627,32 @@ impl SandboxApp {
         });
     }
 
+    fn create_tracer_at(&mut self, world: Vec2) {
+        let Some(body) = self.scene.hit_test(world) else {
+            self.status = "Click a point on a body to attach a tracer".into();
+            return;
+        };
+        let local_anchor = self.scene.body(body).unwrap().local_point(self.snap(world));
+        self.record_edit();
+        self.scene.tracers.push(Tracer {
+            id: self.scene.next_id(),
+            body,
+            local_anchor,
+            color: self.fresh_color(),
+            stroke_width: DEFAULT_TRACER_STROKE_WIDTH,
+            duration: DEFAULT_TRACER_DURATION,
+        });
+        self.selected = Some(body);
+        self.rebuild_after_edit();
+        traces::record_traces(
+            &mut self.traces,
+            &self.scene,
+            &self.physics,
+            self.clock.simulation_time,
+        );
+        self.status = "Tracer attached; edit its color, width, or duration in the inspector".into();
+    }
+
     fn handle_keyboard(&mut self, context: &egui::Context) {
         let input = context.input(|input| {
             (
@@ -611,6 +673,7 @@ impl SandboxApp {
                 input.key_pressed(Key::D),
                 input.key_pressed(Key::O),
                 input.key_pressed(Key::N),
+                input.key_pressed(Key::T),
             )
         });
         if context.egui_wants_keyboard_input() {
@@ -644,6 +707,8 @@ impl SandboxApp {
             Some(Tool::Axle)
         } else if input.10 && !input.11 {
             Some(Tool::Spring)
+        } else if input.17 {
+            Some(Tool::Tracer)
         } else {
             None
         };
@@ -790,11 +855,39 @@ impl SandboxApp {
             if let Some(id) = result.plot_body {
                 self.open_plot(id);
             }
-            if result.changed || result.delete_joint.is_some() || result.freeze_body.is_some() {
+            if let Some(id) = result.clear_trace {
+                if let Some(session) = self.traces.get_mut(&id) {
+                    session.points.clear();
+                }
+                traces::record_traces(
+                    &mut self.traces,
+                    &self.scene,
+                    &self.physics,
+                    self.clock.simulation_time,
+                );
+                self.status = "Trace cleared".into();
+            }
+            if result.changed
+                || result.delete_joint.is_some()
+                || result.delete_tracer.is_some()
+                || result.freeze_body.is_some()
+            {
+                let reset_body = self.selected.filter(|id| {
+                    let before = previous.body(*id);
+                    let after = self.scene.body(*id);
+                    before.is_some_and(|before| {
+                        after.is_some_and(|after| {
+                            before.position != after.position || before.rotation != after.rotation
+                        })
+                    })
+                });
                 self.history.record(&previous);
                 self.dirty = true;
                 if let Some(id) = result.delete_joint {
                     self.scene.joints.retain(|joint| joint.id != id);
+                }
+                if let Some(id) = result.delete_tracer {
+                    self.scene.tracers.retain(|tracer| tracer.id != id);
                 }
                 if let Some(id) = result.freeze_body {
                     if let Some(body) = self.scene.body_mut(id) {
@@ -804,6 +897,23 @@ impl SandboxApp {
                     self.physics.freeze_body(id);
                 }
                 self.rebuild_after_edit();
+                if let Some(body) = reset_body {
+                    self.traces.retain(|id, _| {
+                        self.scene
+                            .tracers
+                            .iter()
+                            .any(|tracer| tracer.id == *id && tracer.body != body)
+                    });
+                }
+                traces::prune_traces(&mut self.traces, &self.scene, self.clock.simulation_time);
+                if reset_body.is_some() {
+                    traces::record_traces(
+                        &mut self.traces,
+                        &self.scene,
+                        &self.physics,
+                        self.clock.simulation_time,
+                    );
+                }
             }
         });
     }
@@ -864,6 +974,10 @@ impl SandboxApp {
             viewport,
             self.camera,
             &self.scene,
+            renderer::TrailView {
+                traces: &self.traces,
+                time: self.clock.simulation_time,
+            },
             self.selected,
             self.show_grid,
         );
@@ -991,10 +1105,39 @@ impl SandboxApp {
                         .ctx()
                         .input(|input| input.pointer.button_released(PointerButton::Primary))
                 {
-                    if self.drag.as_ref().is_some_and(|drag| !drag.running) {
+                    if let Some((id, offset)) = self
+                        .drag
+                        .as_ref()
+                        .filter(|drag| !drag.running)
+                        .map(|drag| (drag.body, drag.offset))
+                    {
+                        let moved = self.scene.body(id).is_some_and(|body| {
+                            self.tool_state
+                                .current
+                                .is_some_and(|start| body.position != start + offset)
+                        });
                         self.rebuild_after_edit();
+                        if moved {
+                            self.traces.retain(|trace_id, _| {
+                                self.scene
+                                    .tracers
+                                    .iter()
+                                    .any(|tracer| tracer.id == *trace_id && tracer.body != id)
+                            });
+                            traces::record_traces(
+                                &mut self.traces,
+                                &self.scene,
+                                &self.physics,
+                                self.clock.simulation_time,
+                            );
+                        }
                     }
                     self.drag = None;
+                }
+            }
+            Tool::Tracer => {
+                if response.clicked() {
+                    self.create_tracer_at(world);
                 }
             }
             Tool::Delete => {
@@ -1142,8 +1285,8 @@ impl SandboxApp {
                 egui::Grid::new("shortcuts").num_columns(2).show(ui, |ui| {
                     for (key, action) in [
                         (
-                            "V / B / C / P / A / S / G",
-                            "Select / Box / Circle / Polygon / Axle / Spring / Glue",
+                            "V / B / C / P / A / S / G / T",
+                            "Select / Box / Circle / Polygon / Axle / Spring / Glue / Tracer",
                         ),
                         ("Space", "Play or pause"),
                         ("Delete", "Delete selected body"),
@@ -1217,12 +1360,14 @@ impl eframe::App for SandboxApp {
                 }),
             });
             let plots = &mut self.plots;
+            let traces = &mut self.traces;
             let mut sample_time = self.clock.simulation_time;
             let mut removed = 0;
             self.clock.advance(frame_time, self.speed, || {
                 removed += physics.step(scene, drag);
                 sample_time += f64::from(crate::physics::FIXED_DT);
                 plotting::record_plots(plots, physics, sample_time);
+                traces::record_traces(traces, scene, physics, sample_time);
             });
             self.physics
                 .sync_scene(&mut self.scene, self.clock.interpolation());

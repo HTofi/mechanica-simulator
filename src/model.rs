@@ -268,10 +268,47 @@ pub struct Joint {
     pub kind: JointKind,
     #[serde(default = "default_joint_color")]
     pub color: [u8; 4],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glue_marker_size: Option<f32>,
 }
+
+pub const DEFAULT_GLUE_MARKER_SIZE: f32 = 0.12;
 
 fn default_joint_color() -> [u8; 4] {
     [0, 145, 155, 255]
+}
+
+pub const DEFAULT_TRACER_STROKE_WIDTH: f32 = 10.0;
+pub const MIN_TRACER_STROKE_WIDTH: f32 = 0.25;
+pub const MAX_TRACER_STROKE_WIDTH: f32 = 32.0;
+pub const DEFAULT_TRACER_DURATION: f64 = 10.0;
+pub const MIN_TRACER_DURATION: f64 = 0.1;
+pub const MAX_TRACER_DURATION: f64 = 120.0;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Tracer {
+    pub id: ObjectId,
+    pub body: ObjectId,
+    #[serde(default)]
+    pub local_anchor: Vec2,
+    #[serde(default = "default_tracer_color")]
+    pub color: [u8; 4],
+    #[serde(default = "default_tracer_stroke_width")]
+    pub stroke_width: f32,
+    #[serde(default = "default_tracer_duration")]
+    pub duration: f64,
+}
+
+fn default_tracer_color() -> [u8; 4] {
+    [50, 175, 180, 255]
+}
+
+fn default_tracer_stroke_width() -> f32 {
+    DEFAULT_TRACER_STROKE_WIDTH
+}
+
+fn default_tracer_duration() -> f64 {
+    DEFAULT_TRACER_DURATION
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
@@ -302,6 +339,8 @@ pub struct Scene {
     pub bodies: Vec<Body>,
     #[serde(default)]
     pub joints: Vec<Joint>,
+    #[serde(default)]
+    pub tracers: Vec<Tracer>,
 }
 
 fn default_sky_top() -> [u8; 4] {
@@ -343,6 +382,7 @@ impl Default for Scene {
             length_unit: default_length_unit(),
             bodies: Vec::new(),
             joints: Vec::new(),
+            tracers: Vec::new(),
         }
     }
 }
@@ -361,6 +401,7 @@ impl Scene {
             .iter()
             .map(|body| body.id)
             .chain(self.joints.iter().map(|joint| joint.id))
+            .chain(self.tracers.iter().map(|tracer| tracer.id))
             .max()
             .unwrap_or(0)
             + 1
@@ -443,6 +484,15 @@ impl Scene {
             if !joint.anchor_a.is_finite() || !joint.anchor_b.is_finite() {
                 return Err(format!("Joint {} has invalid anchors", joint.id));
             }
+            if joint
+                .glue_marker_size
+                .is_some_and(|size| !size.is_finite() || size <= 0.0)
+            {
+                return Err(format!(
+                    "Joint {} has an invalid glue marker size",
+                    joint.id
+                ));
+            }
             match joint.kind {
                 JointKind::Revolute {
                     motor_speed,
@@ -468,6 +518,36 @@ impl Scene {
                     return Err(format!("Joint {} has invalid spring values", joint.id));
                 }
                 _ => {}
+            }
+        }
+        for (index, tracer) in self.tracers.iter().enumerate() {
+            if self.bodies.iter().any(|body| body.id == tracer.id)
+                || self.joints.iter().any(|joint| joint.id == tracer.id)
+                || self.tracers[..index]
+                    .iter()
+                    .any(|other| other.id == tracer.id)
+            {
+                return Err(format!("Duplicate object ID {}", tracer.id));
+            }
+            if self.body(tracer.body).is_none() {
+                return Err(format!(
+                    "Tracer {} references missing object {}",
+                    tracer.id, tracer.body
+                ));
+            }
+            if !tracer.local_anchor.is_finite() {
+                return Err(format!("Tracer {} has an invalid anchor", tracer.id));
+            }
+            if !tracer.stroke_width.is_finite()
+                || !(MIN_TRACER_STROKE_WIDTH..=MAX_TRACER_STROKE_WIDTH)
+                    .contains(&tracer.stroke_width)
+            {
+                return Err(format!("Tracer {} has an invalid stroke width", tracer.id));
+            }
+            if !tracer.duration.is_finite()
+                || !(MIN_TRACER_DURATION..=MAX_TRACER_DURATION).contains(&tracer.duration)
+            {
+                return Err(format!("Tracer {} has an invalid duration", tracer.id));
             }
         }
         Ok(())
@@ -786,6 +866,7 @@ mod tests {
         assert_eq!(legacy.length_unit, 1.0);
         assert_eq!(legacy.sky_top, [82, 164, 226, 255]);
         assert_eq!(legacy.sky_bottom, [190, 222, 242, 255]);
+        assert!(legacy.tracers.is_empty());
         legacy.validate().unwrap();
 
         let invalid = Scene {
@@ -808,5 +889,58 @@ mod tests {
             ..Scene::default()
         };
         assert!(invalid_length_unit.validate().is_err());
+    }
+
+    #[test]
+    fn tracer_style_defaults_are_backward_compatible() {
+        let tracer: Tracer = serde_json::from_str(r#"{"id":1,"body":2}"#).unwrap();
+        assert_eq!(tracer.local_anchor, Vec2::ZERO);
+        assert_eq!(tracer.stroke_width, 10.0);
+        assert_eq!(tracer.duration, 10.0);
+    }
+
+    #[test]
+    fn tracer_references_ids_and_style_are_validated() {
+        let mut scene = Scene::default();
+        scene
+            .bodies
+            .push(Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO));
+        let tracer = Tracer {
+            id: 2,
+            body: 1,
+            local_anchor: Vec2::new(0.25, 0.0),
+            color: [200, 100, 50, 180],
+            stroke_width: 3.0,
+            duration: 20.0,
+        };
+        scene.tracers.push(tracer.clone());
+        scene.validate().unwrap();
+        assert_eq!(scene.next_id(), 3);
+
+        for invalid in [
+            Tracer {
+                id: 1,
+                ..tracer.clone()
+            },
+            Tracer {
+                body: 99,
+                ..tracer.clone()
+            },
+            Tracer {
+                local_anchor: Vec2::new(f32::NAN, 0.0),
+                ..tracer.clone()
+            },
+            Tracer {
+                stroke_width: 0.0,
+                ..tracer.clone()
+            },
+            Tracer {
+                duration: f64::INFINITY,
+                ..tracer.clone()
+            },
+        ] {
+            scene.tracers[0] = invalid;
+            assert!(scene.validate().is_err());
+        }
     }
 }

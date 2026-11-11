@@ -1,10 +1,15 @@
-use crate::model::{BodyType, JointKind, ObjectId, Scene};
+use crate::model::{
+    BodyType, JointKind, MAX_TRACER_DURATION, MAX_TRACER_STROKE_WIDTH, MIN_TRACER_DURATION,
+    MIN_TRACER_STROKE_WIDTH, ObjectId, Scene,
+};
 use eframe::egui::{Color32, ComboBox, DragValue, Grid, RichText, Ui};
 
 #[derive(Default)]
 pub struct InspectorResult {
     pub changed: bool,
     pub delete_joint: Option<ObjectId>,
+    pub delete_tracer: Option<ObjectId>,
+    pub clear_trace: Option<ObjectId>,
     pub freeze_body: Option<ObjectId>,
     pub plot_body: Option<ObjectId>,
 }
@@ -201,9 +206,10 @@ pub fn show(
         ui.label("Select an object to edit its properties. Pause to edit position, rotation, or velocity.");
         ui.add_space(8.0);
         ui.label(format!(
-            "{} bodies · {} joints",
+            "{} bodies · {} joints · {} tracers",
             scene.bodies.len(),
-            scene.joints.len()
+            scene.joints.len(),
+            scene.tracers.len()
         ));
     }
 
@@ -310,6 +316,62 @@ pub fn show(
                 }
                 if ui.button("Remove constraint").clicked() {
                     result.delete_joint = Some(joint_id);
+                }
+            });
+        }
+
+        let attached_tracers: Vec<_> = scene
+            .tracers
+            .iter()
+            .filter(|tracer| tracer.body == id)
+            .map(|tracer| tracer.id)
+            .collect();
+        if !attached_tracers.is_empty() {
+            ui.add_space(12.0);
+            ui.separator();
+            ui.label(RichText::new("Attached tracers").strong());
+        }
+        for tracer_id in attached_tracers {
+            let Some(tracer) = scene
+                .tracers
+                .iter_mut()
+                .find(|tracer| tracer.id == tracer_id)
+            else {
+                continue;
+            };
+            ui.group(|ui| {
+                ui.label(format!("Tracer #{tracer_id}"));
+                ui.scope(|ui| {
+                    result.changed |= ui
+                        .add(
+                            DragValue::new(&mut tracer.stroke_width)
+                                .speed(0.1)
+                                .range(MIN_TRACER_STROKE_WIDTH..=MAX_TRACER_STROKE_WIDTH)
+                                .prefix("Stroke width ")
+                                .suffix(" px"),
+                        )
+                        .changed();
+                    result.changed |= ui
+                        .add(
+                            DragValue::new(&mut tracer.duration)
+                                .speed(0.1)
+                                .range(MIN_TRACER_DURATION..=MAX_TRACER_DURATION)
+                                .prefix("Duration ")
+                                .suffix(" s"),
+                        )
+                        .changed();
+                    ui.horizontal(|ui| {
+                        ui.label("Color");
+                        result.changed |= ui
+                            .color_edit_button_srgba_unmultiplied(&mut tracer.color)
+                            .changed();
+                    });
+                });
+                if ui.button("Clear trace").clicked() {
+                    result.clear_trace = Some(tracer_id);
+                }
+                if ui.button("Remove tracer").clicked() {
+                    result.delete_tracer = Some(tracer_id);
                 }
             });
         }

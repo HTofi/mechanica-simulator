@@ -8,6 +8,7 @@ mod plotting;
 mod renderer;
 mod scene_io;
 mod tools;
+mod traces;
 mod ui;
 
 use app::SandboxApp;

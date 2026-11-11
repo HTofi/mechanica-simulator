@@ -110,6 +110,7 @@ pub fn pendulum() -> Scene {
             motor_torque: 10.0,
         },
         color: [0, 145, 155, 255],
+        glue_marker_size: None,
     });
     scene.joints.push(Joint {
         id: scene.next_id(),
@@ -119,6 +120,7 @@ pub fn pendulum() -> Scene {
         anchor_b: Vec2::new(0.0, 0.45),
         kind: JointKind::Fixed,
         color: [200, 170, 255, 255],
+        glue_marker_size: None,
     });
     scene
 }
@@ -147,6 +149,7 @@ pub fn motorized_wheel() -> Scene {
             motor_torque: 20.0,
         },
         color: [0, 145, 155, 255],
+        glue_marker_size: None,
     });
     scene
 }
@@ -175,6 +178,7 @@ pub fn spring() -> Scene {
             damping: 0.8,
         },
         color: [0, 145, 155, 255],
+        glue_marker_size: None,
     });
     scene
 }
