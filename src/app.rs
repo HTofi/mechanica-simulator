@@ -1359,7 +1359,7 @@ impl SandboxApp {
                     ui.label("Solver iterations");
                     scene_changed |= ui
                         .add(egui::DragValue::new(&mut self.scene.solver_iterations).range(1..=64))
-                        .on_hover_text("Refine contacts and constraints within each step")
+                        .on_hover_text("Refine contacts and constraints for non-spring bodies. Spring forces stay at one iteration; connected islands use the highest request.")
                         .changed();
                 });
                 ui.horizontal(|ui| {

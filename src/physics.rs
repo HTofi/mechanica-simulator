@@ -124,6 +124,13 @@ impl Physics {
         self.current.clear();
 
         let fixed = bodies_fixed_to_static(scene);
+        let spring_bodies: HashSet<_> = scene
+            .joints
+            .iter()
+            .filter(|joint| matches!(joint.kind, JointKind::Spring { .. }))
+            .flat_map(|joint| [joint.body_a, joint.body_b])
+            .flatten()
+            .collect();
         for body in &scene.bodies {
             let builder = if body.body_type == BodyType::Static || fixed.contains(&body.id) {
                 RigidBodyBuilder::fixed()
@@ -136,6 +143,11 @@ impl Physics {
                 .linvel(vector(body.linear_velocity))
                 .angvel(body.angular_velocity)
                 .ccd_enabled(body.ccd)
+                .additional_solver_iterations(if spring_bodies.contains(&body.id) {
+                    0
+                } else {
+                    scene.solver_iterations.saturating_sub(1) as usize
+                })
                 .build();
             let Some(collider) = collider(body) else {
                 continue;
@@ -196,7 +208,7 @@ impl Physics {
     pub fn step(&mut self, scene: &mut Scene, mouse_drag: Option<MouseDrag>) -> usize {
         self.previous.clone_from(&self.current);
         self.world.gravity = vector(scene.gravity);
-        self.world.integration_parameters.num_solver_iterations = scene.solver_iterations as usize;
+        self.world.integration_parameters.num_solver_iterations = 1;
         self.world.integration_parameters.length_unit = scene.length_unit;
         self.world
             .integration_parameters
@@ -471,7 +483,14 @@ mod tests {
         physics.step(&mut scene, None);
         assert_eq!(
             physics.world.integration_parameters.num_solver_iterations,
-            12
+            1
+        );
+        assert_eq!(
+            physics
+                .rigid_body(1)
+                .unwrap()
+                .additional_solver_iterations(),
+            11
         );
         assert!((physics.world.integration_parameters.dt - FIXED_DT / 4.0).abs() < 0.0000001);
         assert_eq!(physics.world.integration_parameters.length_unit, 100.0);
@@ -551,6 +570,36 @@ mod tests {
             improved < baseline * 0.5,
             "energy drift was {baseline} with one step and {improved} with four substeps"
         );
+    }
+
+    #[test]
+    fn solver_iterations_do_not_change_free_spring_motion() {
+        let mut baseline: Option<(Vec2, Vec2, f32)> = None;
+        for iterations in [1, 4, 16] {
+            let mut scene = crate::examples::spring();
+            scene.solver_iterations = iterations;
+            let JointKind::Spring { damping, .. } = &mut scene.joints[0].kind else {
+                unreachable!()
+            };
+            *damping = 0.0;
+            let mut physics = Physics::new(&scene);
+            for _ in 0..600 {
+                physics.step(&mut scene, None);
+            }
+            let body = physics.rigid_body(1).unwrap();
+            let state = (
+                vec2(body.translation()),
+                vec2(body.linvel()),
+                spring_total_energy(&physics, &scene),
+            );
+            if let Some((position, velocity, energy)) = baseline {
+                assert!((state.0 - position).length() < 0.00001);
+                assert!((state.1 - velocity).length() < 0.00001);
+                assert!((state.2 - energy).abs() < 0.00001);
+            } else {
+                baseline = Some(state);
+            }
+        }
     }
 
     #[test]
