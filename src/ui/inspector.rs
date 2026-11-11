@@ -146,6 +146,23 @@ pub fn show(
                     result.freeze_body = Some(body.id);
                 }
                 ui.end_row();
+                ui.label("Mass");
+                let mut mass = body.mass();
+                if ui
+                    .add_enabled(
+                        body.body_type == BodyType::Dynamic,
+                        DragValue::new(&mut mass)
+                            .speed(0.1)
+                            .range(0.01..=10000.0)
+                            .suffix(" kg"),
+                    )
+                    .on_hover_text("Edit dynamic-body mass; updates density to match")
+                    .changed()
+                {
+                    body.set_mass(mass);
+                    result.changed = true;
+                }
+                ui.end_row();
                 ui.label("Density");
                 result.changed |= ui
                     .add(
@@ -165,7 +182,7 @@ pub fn show(
                     )
                     .changed();
                 ui.end_row();
-                ui.label("Bounciness");
+                ui.label("Restitution");
                 result.changed |= ui
                     .add(
                         DragValue::new(&mut body.restitution)
@@ -193,7 +210,6 @@ pub fn show(
         if ui.button("Plot").clicked() {
             result.plot_body = Some(body.id);
         }
-        ui.label(format!("Estimated mass: {:.2} kg", body.mass()));
         ui.label(format!("Speed: {:.2} m/s", body.linear_velocity.length()));
     } else if selected.len() <= 1 {
         ui.label("Scene");

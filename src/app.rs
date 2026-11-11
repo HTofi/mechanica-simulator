@@ -607,6 +607,7 @@ impl SandboxApp {
         self.scene.bodies.push(body);
         self.selected = vec![id];
         self.tool_state.clear();
+        self.tool = Tool::Select;
         self.rebuild_after_edit();
         self.status = "Polygon created".into();
     }
@@ -639,6 +640,7 @@ impl SandboxApp {
         self.selected = vec![id];
         self.rebuild_after_edit();
         self.tool_state.clear();
+        self.tool = Tool::Select;
     }
 
     fn finish_joint(&mut self, second: Endpoint) {
@@ -691,6 +693,7 @@ impl SandboxApp {
         });
         self.selected = first.body.or(second.body).into_iter().collect();
         self.tool_state.clear();
+        self.tool = Tool::Select;
         self.rebuild_after_edit();
         self.status = "Constraint created; select an attached body to tune or remove it".into();
     }
@@ -735,6 +738,7 @@ impl SandboxApp {
             self.clock.simulation_time,
         );
         self.status = "Tracer attached; edit its color, width, or duration in the inspector".into();
+        self.tool = Tool::Select;
     }
 
     fn handle_keyboard(&mut self, context: &egui::Context) {

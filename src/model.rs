@@ -247,6 +247,12 @@ impl Body {
         }
     }
 
+    pub fn set_mass(&mut self, mass: f32) {
+        if self.body_type == BodyType::Dynamic {
+            self.density = mass / self.shape.area();
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         self.shape.validate()?;
         if !self.position.is_finite()
@@ -905,6 +911,24 @@ mod tests {
         let local = Vec2::new(0.4, -0.2);
         let recovered = body.local_point(body.world_point(local));
         assert!((recovered - local).length() < 0.00001);
+    }
+
+    #[test]
+    fn direct_mass_editing_updates_density_only_for_dynamic_bodies() {
+        let mut body = Body::new(
+            1,
+            Shape::Box {
+                half_extents: Vec2::new(1.0, 0.5),
+            },
+            Vec2::ZERO,
+        );
+        body.set_mass(6.0);
+        assert!((body.density - 3.0).abs() < 0.00001);
+        assert!((body.mass() - 6.0).abs() < 0.00001);
+        body.body_type = BodyType::Static;
+        body.set_mass(10.0);
+        assert_eq!(body.density, 3.0);
+        assert_eq!(body.mass(), 0.0);
     }
 
     fn concave_polygon() -> Vec<Vec2> {
