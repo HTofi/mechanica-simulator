@@ -13,8 +13,7 @@ use crate::tools::{Endpoint, Tool, ToolState};
 use crate::traces::{self, TraceSession};
 use crate::ui::{inspector, plot};
 use eframe::egui::{
-    self, Align, Color32, ComboBox, Key, Layout, PointerButton, Pos2, Rect, RichText, Sense, Ui,
-    ViewportCommand,
+    self, Color32, ComboBox, Key, PointerButton, Pos2, Rect, RichText, Sense, Ui, ViewportCommand,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -742,7 +741,8 @@ impl SandboxApp {
 
     fn show_menu_and_tools(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.menu_button("File", |ui| {
+            ui.menu_button("☰", |ui| {
+                ui.label(RichText::new("File").strong());
                 if ui.button("New    Ctrl+N").clicked() {
                     self.request_action(PendingAction::New);
                     ui.close();
@@ -759,8 +759,8 @@ impl SandboxApp {
                     self.save(true);
                     ui.close();
                 }
-            });
-            ui.menu_button("Examples", |ui| {
+                ui.separator();
+                ui.label(RichText::new("Examples").strong());
                 for (name, scene) in [
                     ("Playground", examples::starter()),
                     ("Box stack", examples::stack()),
@@ -774,11 +774,8 @@ impl SandboxApp {
                         ui.close();
                     }
                 }
-            });
-            if ui.button("Settings").clicked() {
-                self.show_settings = true;
-            }
-            ui.menu_button("Simulation", |ui| {
+                ui.separator();
+                ui.label(RichText::new("Simulation").strong());
                 if ui.button("Step").clicked() {
                     self.single_step();
                     ui.close();
@@ -791,7 +788,18 @@ impl SandboxApp {
                     self.reset();
                     ui.close();
                 }
-            });
+                ui.separator();
+                if ui.button("Settings").clicked() {
+                    self.show_settings = true;
+                    ui.close();
+                }
+                if ui.button("Help / shortcuts").clicked() {
+                    self.show_help = true;
+                    ui.close();
+                }
+            })
+            .response
+            .on_hover_text("Menu");
             ui.separator();
             let snap_changed = ui.checkbox(&mut self.snap, "Snap").changed();
             let grid_changed = ui.checkbox(&mut self.show_grid, "Grid").changed();
@@ -801,11 +809,6 @@ impl SandboxApp {
             if ui.button("Reset camera").clicked() {
                 self.camera = Camera::default();
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Help / shortcuts").clicked() {
-                    self.show_help = true;
-                }
-            });
         });
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
