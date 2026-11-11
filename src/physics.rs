@@ -55,6 +55,37 @@ struct Pose {
     rotation: f32,
 }
 
+fn bodies_fixed_to_static(scene: &Scene) -> HashSet<ObjectId> {
+    let mut fixed: HashSet<_> = scene
+        .bodies
+        .iter()
+        .filter(|body| body.body_type == BodyType::Static)
+        .map(|body| body.id)
+        .collect();
+    loop {
+        let mut changed = false;
+        for joint in scene
+            .joints
+            .iter()
+            .filter(|joint| matches!(joint.kind, JointKind::Fixed))
+        {
+            match (joint.body_a, joint.body_b) {
+                (None, Some(id)) | (Some(id), None) => {
+                    changed |= fixed.insert(id);
+                }
+                (Some(a), Some(b)) if fixed.contains(&a) || fixed.contains(&b) => {
+                    changed |= fixed.insert(a);
+                    changed |= fixed.insert(b);
+                }
+                _ => {}
+            }
+        }
+        if !changed {
+            return fixed;
+        }
+    }
+}
+
 pub struct Physics {
     pub world: PhysicsWorld,
     handles: HashMap<ObjectId, RigidBodyHandle>,
@@ -92,10 +123,12 @@ impl Physics {
         self.previous.clear();
         self.current.clear();
 
+        let fixed = bodies_fixed_to_static(scene);
         for body in &scene.bodies {
-            let builder = match body.body_type {
-                BodyType::Dynamic => RigidBodyBuilder::dynamic(),
-                BodyType::Static => RigidBodyBuilder::fixed(),
+            let builder = if body.body_type == BodyType::Static || fixed.contains(&body.id) {
+                RigidBodyBuilder::fixed()
+            } else {
+                RigidBodyBuilder::dynamic()
             };
             let rigid_body = builder
                 .translation(vector(body.position))
@@ -700,6 +733,73 @@ mod tests {
             );
         }
         assert!(physics.rigid_body(2).unwrap().translation().y > 0.5);
+    }
+
+    #[test]
+    fn background_glue_gives_collision_targets_infinite_effective_mass() {
+        let mut scene = Scene {
+            gravity: Vec2::ZERO,
+            ..Scene::default()
+        };
+        let mut target = Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO);
+        target.friction = 0.0;
+        target.restitution = 1.0;
+        scene.bodies.push(target);
+        let mut projectile = Body::new(2, Shape::Circle { radius: 0.5 }, Vec2::new(-2.0, 0.0));
+        projectile.linear_velocity = Vec2::new(2.0, 0.0);
+        projectile.friction = 0.0;
+        projectile.restitution = 1.0;
+        scene.bodies.push(projectile);
+        scene.joints.push(Joint {
+            id: 3,
+            body_a: None,
+            body_b: Some(1),
+            anchor_a: Vec2::ZERO,
+            anchor_b: Vec2::ZERO,
+            kind: JointKind::Fixed,
+            color: [200, 170, 255, 255],
+            glue_marker_size: None,
+            axle_marker_size: None,
+        });
+        let mut physics = Physics::new(&scene);
+        assert!(!physics.rigid_body(1).unwrap().is_dynamic());
+        for _ in 0..120 {
+            physics.step(&mut scene, None);
+        }
+        assert_eq!(physics.rigid_body(1).unwrap().translation(), Vector::ZERO);
+        assert!(physics.rigid_body(2).unwrap().linvel().x < 0.0);
+
+        scene.joints.clear();
+        physics.rebuild(&scene);
+        assert!(physics.rigid_body(1).unwrap().is_dynamic());
+    }
+
+    #[test]
+    fn glue_chains_to_background_are_fixed() {
+        let mut scene = Scene::default();
+        for (id, x) in [(1, 0.0), (2, 2.0)] {
+            scene.bodies.push(Body::new(
+                id,
+                Shape::Circle { radius: 0.5 },
+                Vec2::new(x, 0.0),
+            ));
+        }
+        for (id, body_a, body_b) in [(3, None, Some(1)), (4, Some(1), Some(2))] {
+            scene.joints.push(Joint {
+                id,
+                body_a,
+                body_b,
+                anchor_a: Vec2::ZERO,
+                anchor_b: Vec2::ZERO,
+                kind: JointKind::Fixed,
+                color: [200, 170, 255, 255],
+                glue_marker_size: None,
+                axle_marker_size: None,
+            });
+        }
+        let physics = Physics::new(&scene);
+        assert!(!physics.rigid_body(1).unwrap().is_dynamic());
+        assert!(!physics.rigid_body(2).unwrap().is_dynamic());
     }
 
     #[test]
