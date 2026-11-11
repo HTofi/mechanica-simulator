@@ -778,12 +778,20 @@ impl SandboxApp {
             if ui.button("Settings").clicked() {
                 self.show_settings = true;
             }
-            if ui.button("Undo").on_hover_text("Ctrl+Z").clicked() {
-                self.undo();
-            }
-            if ui.button("Redo").on_hover_text("Ctrl+Shift+Z").clicked() {
-                self.redo();
-            }
+            ui.menu_button("Simulation", |ui| {
+                if ui.button("Step").clicked() {
+                    self.single_step();
+                    ui.close();
+                }
+                if ui
+                    .button("Reset")
+                    .on_hover_text("Return to the original pre-simulation setup")
+                    .clicked()
+                {
+                    self.reset();
+                    ui.close();
+                }
+            });
             ui.separator();
             let snap_changed = ui.checkbox(&mut self.snap, "Snap").changed();
             let grid_changed = ui.checkbox(&mut self.show_grid, "Grid").changed();
@@ -920,23 +928,27 @@ impl SandboxApp {
 
     fn show_simulation_controls(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            let label = if self.running { "Pause" } else { "Play" };
+            let (icon, label) = if self.running {
+                ("⏸", "Pause")
+            } else {
+                ("▶", "Play")
+            };
             if ui
-                .button(RichText::new(label).strong())
-                .on_hover_text("Space")
+                .button(RichText::new(icon).strong())
+                .on_hover_text(format!("{label} (Space)"))
                 .clicked()
             {
                 self.play_pause();
             }
-            if ui.button("Step").clicked() {
-                self.single_step();
+            if ui.button("↶").on_hover_text("Undo (Ctrl+Z)").clicked() {
+                self.undo();
             }
             if ui
-                .button("Reset")
-                .on_hover_text("Return to the original pre-simulation setup")
+                .button("↷")
+                .on_hover_text("Redo (Ctrl+Shift+Z)")
                 .clicked()
             {
-                self.reset();
+                self.redo();
             }
             ui.separator();
             ui.label("Speed");
