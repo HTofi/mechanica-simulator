@@ -742,52 +742,58 @@ impl SandboxApp {
     fn show_menu_and_tools(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.menu_button("☰", |ui| {
-                ui.label(RichText::new("File").strong());
-                if ui.button("New    Ctrl+N").clicked() {
-                    self.request_action(PendingAction::New);
-                    ui.close();
-                }
-                if ui.button("Open…    Ctrl+O").clicked() {
-                    self.request_action(PendingAction::Open);
-                    ui.close();
-                }
-                if ui.button("Save    Ctrl+S").clicked() {
-                    self.save(false);
-                    ui.close();
-                }
-                if ui.button("Save As…").clicked() {
-                    self.save(true);
-                    ui.close();
-                }
-                ui.separator();
-                ui.label(RichText::new("Examples").strong());
-                for (name, scene) in [
-                    ("Playground", examples::starter()),
-                    ("Box stack", examples::stack()),
-                    ("Pendulum", examples::pendulum()),
-                    ("Motorized wheel", examples::motorized_wheel()),
-                    ("Spring", examples::spring()),
-                    ("Stress test — 500 bodies", examples::stress()),
-                ] {
-                    if ui.button(name).clicked() {
-                        self.request_action(PendingAction::Replace(scene));
+                ui.heading("File");
+                ui.indent("file_actions", |ui| {
+                    if ui.button("New    Ctrl+N").clicked() {
+                        self.request_action(PendingAction::New);
                         ui.close();
                     }
-                }
+                    if ui.button("Open…    Ctrl+O").clicked() {
+                        self.request_action(PendingAction::Open);
+                        ui.close();
+                    }
+                    if ui.button("Save    Ctrl+S").clicked() {
+                        self.save(false);
+                        ui.close();
+                    }
+                    if ui.button("Save As…").clicked() {
+                        self.save(true);
+                        ui.close();
+                    }
+                });
                 ui.separator();
-                ui.label(RichText::new("Simulation").strong());
-                if ui.button("Step").clicked() {
-                    self.single_step();
-                    ui.close();
-                }
-                if ui
-                    .button("Reset")
-                    .on_hover_text("Return to the original pre-simulation setup")
-                    .clicked()
-                {
-                    self.reset();
-                    ui.close();
-                }
+                ui.heading("Examples");
+                ui.indent("example_actions", |ui| {
+                    for (name, scene) in [
+                        ("Playground", examples::starter()),
+                        ("Box stack", examples::stack()),
+                        ("Pendulum", examples::pendulum()),
+                        ("Motorized wheel", examples::motorized_wheel()),
+                        ("Spring", examples::spring()),
+                        ("Stress test — 500 bodies", examples::stress()),
+                    ] {
+                        if ui.button(name).clicked() {
+                            self.request_action(PendingAction::Replace(scene));
+                            ui.close();
+                        }
+                    }
+                });
+                ui.separator();
+                ui.heading("Simulation");
+                ui.indent("simulation_actions", |ui| {
+                    if ui.button("Step").clicked() {
+                        self.single_step();
+                        ui.close();
+                    }
+                    if ui
+                        .button("Reset")
+                        .on_hover_text("Return to the original pre-simulation setup")
+                        .clicked()
+                    {
+                        self.reset();
+                        ui.close();
+                    }
+                });
                 ui.separator();
                 if ui.button("Settings").clicked() {
                     self.show_settings = true;
