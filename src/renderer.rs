@@ -554,6 +554,30 @@ fn corner_mask_mesh(
     for step in 0..CANVAS_CORNER_SEGMENTS {
         mesh.add_triangle(0, step as u32 + 1, step as u32 + 2);
     }
+
+    let transparent = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 0);
+    let feather_start = mesh.vertices.len() as u32;
+    for step in 0..=CANVAS_CORNER_SEGMENTS {
+        let angle =
+            start_angle + step as f32 / CANVAS_CORNER_SEGMENTS as f32 * std::f32::consts::PI * 0.5;
+        let (sin, cos) = angle.sin_cos();
+        mesh.colored_vertex(
+            pos2(
+                center.x + (radius - 1.0).max(0.0) * cos,
+                center.y + (radius - 1.0).max(0.0) * sin,
+            ),
+            transparent,
+        );
+        mesh.colored_vertex(
+            pos2(center.x + radius * cos, center.y + radius * sin),
+            color,
+        );
+    }
+    for step in 0..CANVAS_CORNER_SEGMENTS {
+        let base = feather_start + step as u32 * 2;
+        mesh.add_triangle(base, base + 1, base + 2);
+        mesh.add_triangle(base + 1, base + 3, base + 2);
+    }
     mesh
 }
 
@@ -630,8 +654,11 @@ mod tests {
         ] {
             let mesh = corner_mask_mesh(corner, center, 12.0, start_angle, Color32::BLACK);
             assert!(mesh.vertices[0].pos.y > bottom);
-            assert_eq!(mesh.vertices.len(), CANVAS_CORNER_SEGMENTS + 2);
-            assert_eq!(mesh.indices.len(), CANVAS_CORNER_SEGMENTS * 3);
+            assert_eq!(mesh.vertices.len(), 3 * CANVAS_CORNER_SEGMENTS + 4);
+            assert_eq!(mesh.indices.len(), CANVAS_CORNER_SEGMENTS * 9);
+            let feather_start = CANVAS_CORNER_SEGMENTS + 2;
+            assert_eq!(mesh.vertices[feather_start].color.a(), 0);
+            assert_eq!(mesh.vertices[feather_start + 1].color.a(), 255);
             assert!(mesh.vertices[1].pos.distance(first_arc) < 0.0001);
             assert!(
                 mesh.vertices[CANVAS_CORNER_SEGMENTS + 1]
