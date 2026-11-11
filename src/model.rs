@@ -405,11 +405,11 @@ fn default_kill_radius() -> Option<f32> {
 }
 
 fn default_solver_iterations() -> u32 {
-    4
+    8
 }
 
 fn default_substeps() -> u32 {
-    1
+    8
 }
 
 fn default_length_unit() -> f32 {
@@ -429,11 +429,11 @@ fn default_max_ccd_substeps() -> u32 {
 }
 
 fn default_normalized_prediction_distance() -> f32 {
-    0.02
+    0.0
 }
 
 fn default_normalized_allowed_linear_error() -> f32 {
-    0.005
+    0.0001
 }
 
 impl Default for Scene {
@@ -1351,14 +1351,14 @@ mod tests {
         .unwrap();
         assert_eq!(legacy.kill_radius, Some(300.0));
         assert_eq!(legacy.camera, None);
-        assert_eq!(legacy.solver_iterations, 4);
-        assert_eq!(legacy.substeps, 1);
+        assert_eq!(legacy.solver_iterations, 8);
+        assert_eq!(legacy.substeps, 8);
         assert_eq!(legacy.length_unit, 1.0);
         assert_eq!(legacy.num_internal_pgs_iterations, 1);
         assert_eq!(legacy.num_internal_stabilization_iterations, 1);
         assert_eq!(legacy.max_ccd_substeps, 1);
-        assert_eq!(legacy.normalized_prediction_distance, 0.02);
-        assert_eq!(legacy.normalized_allowed_linear_error, 0.005);
+        assert_eq!(legacy.normalized_prediction_distance, 0.0);
+        assert_eq!(legacy.normalized_allowed_linear_error, 0.0001);
         assert_eq!(legacy.sky_top, [82, 164, 226, 255]);
         assert_eq!(legacy.sky_bottom, [190, 222, 242, 255]);
         assert!(legacy.tracers.is_empty());

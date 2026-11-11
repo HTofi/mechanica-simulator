@@ -1451,14 +1451,14 @@ impl SandboxApp {
                         .changed();
                 });
                 if ui.button("Reset physics defaults").clicked() {
-                    self.scene.solver_iterations = 4;
-                    self.scene.substeps = 1;
+                    self.scene.solver_iterations = 8;
+                    self.scene.substeps = 8;
                     self.scene.length_unit = 1.0;
                     self.scene.num_internal_pgs_iterations = 1;
                     self.scene.num_internal_stabilization_iterations = 1;
                     self.scene.max_ccd_substeps = 1;
-                    self.scene.normalized_prediction_distance = 0.02;
-                    self.scene.normalized_allowed_linear_error = 0.005;
+                    self.scene.normalized_prediction_distance = 0.0;
+                    self.scene.normalized_allowed_linear_error = 0.0001;
                     scene_changed = true;
                 }
                 ui.separator();

@@ -35,7 +35,27 @@ fn main() -> eframe::Result<()> {
 }
 
 fn run_benchmark() {
-    let mut scene = examples::stress();
+    let stress = examples::stress();
+    let mut current = stress.clone();
+    let defaults = model::Scene::default();
+    current.solver_iterations = defaults.solver_iterations;
+    current.substeps = defaults.substeps;
+    current.length_unit = defaults.length_unit;
+    current.num_internal_pgs_iterations = defaults.num_internal_pgs_iterations;
+    current.num_internal_stabilization_iterations = defaults.num_internal_stabilization_iterations;
+    current.max_ccd_substeps = defaults.max_ccd_substeps;
+    current.normalized_prediction_distance = defaults.normalized_prediction_distance;
+    current.normalized_allowed_linear_error = defaults.normalized_allowed_linear_error;
+
+    let stress_ms = benchmark_case("Stress scene settings", stress);
+    let current_ms = benchmark_case("Current app defaults", current);
+    println!(
+        "Relative cost (current defaults / stress settings): {:.2}×",
+        current_ms / stress_ms
+    );
+}
+
+fn benchmark_case(label: &str, mut scene: model::Scene) -> f64 {
     let mut physics = physics::Physics::new(&scene);
     let steps = 600;
     let start = std::time::Instant::now();
@@ -50,11 +70,12 @@ fn run_benchmark() {
             .iter()
             .all(|(_, body)| body.translation().is_finite())
     );
+    let milliseconds_per_step = elapsed.as_secs_f64() * 1000.0 / steps as f64;
     println!(
-        "{} bodies, {steps} fixed steps: {:.2} ms total, {:.3} ms/step ({:.1} simulated seconds)",
+        "{label}: {} bodies, {steps} fixed steps: {:.2} ms total, {milliseconds_per_step:.3} ms/step ({:.1} simulated seconds)",
         scene.bodies.len(),
         elapsed.as_secs_f64() * 1000.0,
-        elapsed.as_secs_f64() * 1000.0 / steps as f64,
         steps as f64 * physics::FIXED_DT as f64,
     );
+    milliseconds_per_step
 }

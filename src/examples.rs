@@ -189,6 +189,14 @@ pub fn spring() -> Scene {
 
 pub fn stress() -> Scene {
     let mut scene = named("Stress Test — 500 Bodies");
+    scene.solver_iterations = 4;
+    scene.substeps = 1;
+    scene.length_unit = 1.0;
+    scene.num_internal_pgs_iterations = 1;
+    scene.num_internal_stabilization_iterations = 1;
+    scene.max_ccd_substeps = 1;
+    scene.normalized_prediction_distance = 0.02;
+    scene.normalized_allowed_linear_error = 0.005;
     add_ground(&mut scene);
     for row in 0..25 {
         for column in 0..20 {

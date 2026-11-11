@@ -27,21 +27,21 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            font_size: 16.0,
-            inspector_width: 275.0,
+            font_size: 20.0,
+            inspector_width: 372.92578,
             window_size: [1280.0, 800.0],
-            maximized: false,
-            button_color: [40, 65, 52, 255],
+            maximized: true,
+            button_color: [73, 73, 73, 255],
             show_grid: true,
             snap: false,
-            solver_iterations: 4,
-            substeps: 1,
+            solver_iterations: 8,
+            substeps: 8,
             length_unit: 1.0,
             num_internal_pgs_iterations: 1,
             num_internal_stabilization_iterations: 1,
             max_ccd_substeps: 1,
-            normalized_prediction_distance: 0.02,
-            normalized_allowed_linear_error: 0.005,
+            normalized_prediction_distance: 0.0,
+            normalized_allowed_linear_error: 0.0001,
         }
     }
 }
@@ -306,20 +306,20 @@ mod tests {
             load_preferences_from(&path),
             Some(Preferences {
                 font_size: 18.0,
-                inspector_width: 275.0,
+                inspector_width: 372.92578,
                 window_size: [1280.0, 800.0],
-                maximized: false,
-                button_color: [40, 65, 52, 255],
+                maximized: true,
+                button_color: [73, 73, 73, 255],
                 show_grid: true,
                 snap: false,
-                solver_iterations: 4,
-                substeps: 1,
+                solver_iterations: 8,
+                substeps: 8,
                 length_unit: 1.0,
                 num_internal_pgs_iterations: 1,
                 num_internal_stabilization_iterations: 1,
                 max_ccd_substeps: 1,
-                normalized_prediction_distance: 0.02,
-                normalized_allowed_linear_error: 0.005,
+                normalized_prediction_distance: 0.0,
+                normalized_allowed_linear_error: 0.0001,
             })
         );
         fs::remove_file(path).unwrap();
