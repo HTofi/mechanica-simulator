@@ -497,9 +497,118 @@ pub fn draw_scale_indicator(
     );
 }
 
+const CANVAS_CORNER_SEGMENTS: usize = 64;
+
+fn corner_mask_mesh(
+    corner: Pos2,
+    center: Pos2,
+    radius: f32,
+    start_angle: f32,
+    color: Color32,
+) -> Mesh {
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(corner, color);
+    for step in 0..=CANVAS_CORNER_SEGMENTS {
+        let angle =
+            start_angle + step as f32 / CANVAS_CORNER_SEGMENTS as f32 * std::f32::consts::PI * 0.5;
+        mesh.colored_vertex(
+            pos2(
+                center.x + radius * angle.cos(),
+                center.y + radius * angle.sin(),
+            ),
+            color,
+        );
+    }
+    for step in 0..CANVAS_CORNER_SEGMENTS {
+        mesh.add_triangle(0, step as u32 + 1, step as u32 + 2);
+    }
+    mesh
+}
+
+pub fn draw_rounded_canvas(
+    painter: &Painter,
+    viewport: Rect,
+    radius: f32,
+    outside: Color32,
+    border: Stroke,
+) {
+    let radius = radius
+        .min(viewport.width() / 2.0)
+        .min(viewport.height() / 2.0)
+        .max(0.0);
+    if radius == 0.0 {
+        return;
+    }
+    let outward = 1.0;
+    for (corner, center, start_angle) in [
+        (
+            viewport.left_top() - eframe::egui::vec2(outward, outward),
+            pos2(viewport.left() + radius, viewport.top() + radius),
+            std::f32::consts::PI,
+        ),
+        (
+            viewport.right_top() + eframe::egui::vec2(outward, -outward),
+            pos2(viewport.right() - radius, viewport.top() + radius),
+            std::f32::consts::PI * 1.5,
+        ),
+        (
+            viewport.right_bottom() + eframe::egui::vec2(outward, outward),
+            pos2(viewport.right() - radius, viewport.bottom() - radius),
+            0.0,
+        ),
+        (
+            viewport.left_bottom() + eframe::egui::vec2(-outward, outward),
+            pos2(viewport.left() + radius, viewport.bottom() - radius),
+            std::f32::consts::PI * 0.5,
+        ),
+    ] {
+        painter.add(EguiShape::mesh(corner_mask_mesh(
+            corner,
+            center,
+            radius,
+            start_angle,
+            outside,
+        )));
+    }
+    painter.rect_stroke(viewport, radius, border, eframe::egui::StrokeKind::Inside);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bottom_corner_masks_extend_beyond_canvas_edges() {
+        let bottom = 220.0;
+        for (corner, center, start_angle, first_arc, last_arc) in [
+            (
+                pos2(9.0, 221.0),
+                pos2(22.0, 208.0),
+                std::f32::consts::PI * 0.5,
+                pos2(22.0, bottom),
+                pos2(10.0, 208.0),
+            ),
+            (
+                pos2(211.0, 221.0),
+                pos2(198.0, 208.0),
+                0.0,
+                pos2(210.0, 208.0),
+                pos2(198.0, bottom),
+            ),
+        ] {
+            let mesh = corner_mask_mesh(corner, center, 12.0, start_angle, Color32::BLACK);
+            assert!(mesh.vertices[0].pos.y > bottom);
+            assert_eq!(mesh.vertices.len(), CANVAS_CORNER_SEGMENTS + 2);
+            assert_eq!(mesh.indices.len(), CANVAS_CORNER_SEGMENTS * 3);
+            assert!(mesh.vertices[1].pos.distance(first_arc) < 0.0001);
+            assert!(
+                mesh.vertices[CANVAS_CORNER_SEGMENTS + 1]
+                    .pos
+                    .distance(last_arc)
+                    < 0.0001
+            );
+        }
+    }
 
     #[test]
     fn grid_generates_coordinates() {

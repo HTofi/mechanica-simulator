@@ -1009,11 +1009,12 @@ impl SandboxApp {
             egui::FontId::proportional(self.font_size * 0.75),
             Color32::from_rgb(135, 145, 156),
         );
-        painter.rect_stroke(
+        renderer::draw_rounded_canvas(
+            &painter,
             viewport,
-            0.0,
+            12.0,
+            Color32::from_rgb(35, 40, 47),
             egui::Stroke::new(1.0, Color32::from_rgb(75, 84, 94)),
-            egui::StrokeKind::Inside,
         );
         self.handle_canvas(ui, viewport, &response);
     }
