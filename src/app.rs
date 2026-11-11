@@ -809,9 +809,7 @@ impl SandboxApp {
             if ui.button("Reset camera").clicked() {
                 self.camera = Camera::default();
             }
-        });
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
+            ui.separator();
             for tool in Tool::ALL {
                 let [red, green, blue] = tool.icon_color();
                 let font_id = egui::TextStyle::Body.resolve(ui.style());
@@ -827,7 +825,7 @@ impl SandboxApp {
                     },
                 );
                 text.append(
-                    &format!(" {}  {}", tool.label(), tool.shortcut()),
+                    &format!(" {}", tool.label()),
                     0.0,
                     egui::TextFormat {
                         font_id,
@@ -837,7 +835,7 @@ impl SandboxApp {
                 );
                 if ui
                     .selectable_label(selected, text)
-                    .on_hover_text(tool.hint())
+                    .on_hover_text(format!("{}\nShortcut: {}", tool.hint(), tool.shortcut()))
                     .clicked()
                 {
                     self.tool = tool;
@@ -1427,7 +1425,7 @@ impl eframe::App for SandboxApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let context = ui.ctx().clone();
         let bounds = ui.max_rect();
-        let top_height = 54.0 + self.font_size * 1.75;
+        let top_height = 20.0 + self.font_size * 1.5;
         let bottom_height = 36.0 + self.font_size * 1.375;
         let rail_width = 28.0;
         let divider_width = 6.0;
