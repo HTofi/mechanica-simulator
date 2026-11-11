@@ -29,6 +29,14 @@ impl History {
         Some(next)
     }
 
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
     pub fn clear(&mut self) {
         self.undo.clear();
         self.redo.clear();
@@ -47,8 +55,19 @@ mod tests {
             ..Scene::default()
         };
         let mut history = History::default();
+        assert!(!history.can_undo());
+        assert!(!history.can_redo());
         history.record(&first);
+        assert!(history.can_undo());
+        assert!(!history.can_redo());
         assert_eq!(history.undo(&second), Some(first.clone()));
+        assert!(!history.can_undo());
+        assert!(history.can_redo());
         assert_eq!(history.redo(&first), Some(second));
+        assert!(history.can_undo());
+        assert!(!history.can_redo());
+        history.clear();
+        assert!(!history.can_undo());
+        assert!(!history.can_redo());
     }
 }

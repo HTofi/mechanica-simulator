@@ -1017,11 +1017,15 @@ impl SandboxApp {
             {
                 self.play_pause();
             }
-            if ui.button("↶").on_hover_text("Undo (Ctrl+Z)").clicked() {
+            if ui
+                .add_enabled(self.history.can_undo(), egui::Button::new("↶"))
+                .on_hover_text("Undo (Ctrl+Z)")
+                .clicked()
+            {
                 self.undo();
             }
             if ui
-                .button("↷")
+                .add_enabled(self.history.can_redo(), egui::Button::new("↷"))
                 .on_hover_text("Redo (Ctrl+Shift+Z)")
                 .clicked()
             {
