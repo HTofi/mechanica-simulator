@@ -1309,8 +1309,10 @@ impl SandboxApp {
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .default_width(340.0)
+            .default_rect(Rect::from_center_size(
+                context.content_rect().center(),
+                egui::vec2(340.0, 430.0),
+            ))
             .show(context, |ui| {
                 ui.checkbox(&mut self.show_inspector, "Show inspector");
                 ui.horizontal(|ui| {
