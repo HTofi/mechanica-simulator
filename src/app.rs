@@ -24,6 +24,7 @@ struct DragState {
     offset: Vec2,
     local_anchor: Vec2,
     running: bool,
+    group: Vec<ObjectId>,
 }
 
 struct SelectionDrag {
@@ -1172,12 +1173,18 @@ impl SandboxApp {
                 {
                     if let Some(id) = self.scene.hit_test(world) {
                         self.selection_drag = None;
-                        self.selected = vec![id];
+                        let running = self.running;
+                        let group =
+                            if !running && self.selected.len() > 1 && self.selected.contains(&id) {
+                                self.selected.clone()
+                            } else {
+                                self.selected = vec![id];
+                                vec![id]
+                            };
                         let (position, local_anchor) = {
                             let body = self.scene.body(id).unwrap();
                             (body.position, body.local_point(world))
                         };
-                        let running = self.running;
                         if !running {
                             self.record_edit();
                         }
@@ -1187,6 +1194,7 @@ impl SandboxApp {
                             offset: position - world,
                             local_anchor,
                             running,
+                            group,
                         });
                     } else {
                         self.drag = None;
@@ -1205,24 +1213,24 @@ impl SandboxApp {
                     let drag_data = self
                         .drag
                         .as_ref()
-                        .map(|drag| (drag.body, drag.offset, drag.running));
-                    if let Some((id, offset, running)) = drag_data {
+                        .map(|drag| (drag.body, drag.offset, drag.running, drag.group.clone()));
+                    if let Some((id, offset, running, group)) = drag_data {
                         if running {
                             self.tool_state.current = Some(world);
                         } else {
                             let position = self.snap(world + offset);
-                            if let Some(body) = self.scene.body_mut(id) {
-                                body.position = position;
-                            }
+                            let current =
+                                self.scene.body(id).map_or(position, |body| body.position);
+                            self.scene.translate_bodies(&group, position - current);
                         }
                     }
                 }
                 if primary_released {
-                    if let Some((id, offset)) = self
+                    if let Some((id, offset, group)) = self
                         .drag
                         .as_ref()
                         .filter(|drag| !drag.running)
-                        .map(|drag| (drag.body, drag.offset))
+                        .map(|drag| (drag.body, drag.offset, drag.group.clone()))
                     {
                         let moved = self.scene.body(id).is_some_and(|body| {
                             self.tool_state
@@ -1232,10 +1240,9 @@ impl SandboxApp {
                         self.rebuild_after_edit();
                         if moved {
                             self.traces.retain(|trace_id, _| {
-                                self.scene
-                                    .tracers
-                                    .iter()
-                                    .any(|tracer| tracer.id == *trace_id && tracer.body != id)
+                                self.scene.tracers.iter().any(|tracer| {
+                                    tracer.id == *trace_id && !group.contains(&tracer.body)
+                                })
                             });
                             traces::record_traces(
                                 &mut self.traces,
@@ -1394,7 +1401,7 @@ impl SandboxApp {
                 ui.label("3. Pause to edit the current setup; Play resumes from your changes.");
                 ui.label("4. Undo and redo move through edits and paused simulation states.");
                 ui.label("5. Reset always returns to the original pre-simulation setup.");
-                ui.label("Drag empty space to select multiple objects, then use Inspector group actions.");
+                ui.label("Drag empty space to select multiple objects. Drag a selected group while paused to move it together.");
                 ui.separator();
                 egui::Grid::new("shortcuts").num_columns(2).show(ui, |ui| {
                     for (key, action) in [

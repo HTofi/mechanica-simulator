@@ -473,6 +473,16 @@ impl Scene {
         bounds
     }
 
+    pub fn translate_bodies(&mut self, selected: &[ObjectId], delta: Vec2) {
+        for body in self
+            .bodies
+            .iter_mut()
+            .filter(|body| selected.contains(&body.id))
+        {
+            body.position += delta;
+        }
+    }
+
     pub fn duplicate_bodies(&mut self, selected: &[ObjectId], offset: Vec2) -> Vec<ObjectId> {
         let mut next_id = self.next_id();
         let mut id_map = Vec::new();
@@ -961,6 +971,30 @@ mod tests {
         assert_eq!(scene.hit_test(Vec2::ZERO), Some(2));
         assert_eq!(scene.hit_test_excluding(Vec2::ZERO, 2), Some(1));
         assert_eq!(scene.hit_test_excluding(Vec2::ZERO, 1), Some(2));
+    }
+
+    #[test]
+    fn group_translation_preserves_relative_positions_and_other_bodies() {
+        let mut scene = Scene::default();
+        for (id, position) in [
+            (1, Vec2::new(0.0, 1.0)),
+            (2, Vec2::new(2.0, -1.0)),
+            (3, Vec2::new(5.0, 2.0)),
+        ] {
+            scene
+                .bodies
+                .push(Body::new(id, Shape::Circle { radius: 0.5 }, position));
+        }
+        scene.translate_bodies(&[1, 2], Vec2::new(0.5, 0.25));
+        assert_eq!(scene.body(1).unwrap().position, Vec2::new(0.5, 1.25));
+        assert_eq!(scene.body(2).unwrap().position, Vec2::new(2.5, -0.75));
+        assert_eq!(scene.body(3).unwrap().position, Vec2::new(5.0, 2.0));
+        let spacing = scene.body(2).unwrap().position - scene.body(1).unwrap().position;
+        assert_eq!(spacing, Vec2::new(2.0, -2.0));
+        scene.translate_bodies(&[1, 2], Vec2::new(-0.25, 0.75));
+        assert_eq!(scene.body(1).unwrap().position, Vec2::new(0.25, 2.0));
+        assert_eq!(scene.body(2).unwrap().position, Vec2::new(2.25, 0.0));
+        assert_eq!(scene.body(3).unwrap().position, Vec2::new(5.0, 2.0));
     }
 
     #[test]

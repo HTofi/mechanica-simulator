@@ -85,7 +85,7 @@ impl Tool {
     pub fn hint(self) -> &'static str {
         match self {
             Self::Select => {
-                "Click and drag bodies. Drag empty space to select multiple objects; while playing, the mouse acts like a spring."
+                "Click and drag bodies. Drag empty space to select multiple objects; drag a selected group while paused to move it together. While playing, the mouse acts like a spring."
             }
             Self::Box => "Drag to draw a box. Hold Shift for a square.",
             Self::Circle => "Drag from the center to set the radius.",
