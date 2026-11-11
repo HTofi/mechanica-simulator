@@ -209,6 +209,36 @@ impl Body {
         self.shape.contains(self.local_point(world))
     }
 
+    pub fn world_bounds(&self) -> (Vec2, Vec2) {
+        match &self.shape {
+            Shape::Circle { radius } => {
+                let extent = Vec2::new(*radius, *radius);
+                (self.position - extent, self.position + extent)
+            }
+            Shape::Box { half_extents } => self.world_bounds_for_points(
+                [
+                    Vec2::new(-half_extents.x, -half_extents.y),
+                    Vec2::new(half_extents.x, -half_extents.y),
+                    Vec2::new(half_extents.x, half_extents.y),
+                    Vec2::new(-half_extents.x, half_extents.y),
+                ]
+                .into_iter(),
+            ),
+            Shape::Polygon { vertices } => self.world_bounds_for_points(vertices.iter().copied()),
+        }
+    }
+
+    fn world_bounds_for_points(&self, points: impl Iterator<Item = Vec2>) -> (Vec2, Vec2) {
+        let mut points = points.map(|point| self.world_point(point));
+        let first = points.next().unwrap();
+        points.fold((first, first), |(min, max), point| {
+            (
+                Vec2::new(min.x.min(point.x), min.y.min(point.y)),
+                Vec2::new(max.x.max(point.x), max.y.max(point.y)),
+            )
+        })
+    }
+
     pub fn mass(&self) -> f32 {
         if self.body_type == BodyType::Static {
             0.0
@@ -422,6 +452,25 @@ impl Scene {
             .filter(|body| body.id != excluded)
             .find(|body| body.contains(world))
             .map(|body| body.id)
+    }
+
+    pub fn selection_bounds(&self, selected: &[ObjectId]) -> Option<(Vec2, Vec2)> {
+        let mut bounds: Option<(Vec2, Vec2)> = None;
+        for body in self
+            .bodies
+            .iter()
+            .filter(|body| selected.contains(&body.id))
+        {
+            let (body_min, body_max) = body.world_bounds();
+            bounds = Some(match bounds {
+                Some((min, max)) => (
+                    Vec2::new(min.x.min(body_min.x), min.y.min(body_min.y)),
+                    Vec2::new(max.x.max(body_max.x), max.y.max(body_max.y)),
+                ),
+                None => (body_min, body_max),
+            });
+        }
+        bounds
     }
 
     pub fn duplicate_bodies(&mut self, selected: &[ObjectId], offset: Vec2) -> Vec<ObjectId> {
@@ -912,6 +961,35 @@ mod tests {
         assert_eq!(scene.hit_test(Vec2::ZERO), Some(2));
         assert_eq!(scene.hit_test_excluding(Vec2::ZERO, 2), Some(1));
         assert_eq!(scene.hit_test_excluding(Vec2::ZERO, 1), Some(2));
+    }
+
+    #[test]
+    fn selection_bounds_include_rotation_and_group_extent() {
+        let mut scene = Scene::default();
+        scene
+            .bodies
+            .push(Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO));
+        let mut rotated_box = Body::new(
+            2,
+            Shape::Box {
+                half_extents: Vec2::new(1.0, 0.5),
+            },
+            Vec2::new(3.0, 0.0),
+        );
+        rotated_box.rotation = std::f32::consts::FRAC_PI_2;
+        scene.bodies.push(rotated_box);
+
+        let (min, max) = scene.selection_bounds(&[1, 2]).unwrap();
+        assert!((min.x + 0.5).abs() < 0.0001);
+        assert!((max.x - 3.5).abs() < 0.0001);
+        assert!((min.y + 1.0).abs() < 0.0001);
+        assert!((max.y - 1.0).abs() < 0.0001);
+        assert!((max.x - min.x - 4.0).abs() < 0.0001);
+        let (box_min, box_max) = scene.selection_bounds(&[2]).unwrap();
+        assert!((box_min.x - 2.5).abs() < 0.0001);
+        assert!((box_max.x - 3.5).abs() < 0.0001);
+        assert!(scene.selection_bounds(&[]).is_none());
+        assert!(scene.selection_bounds(&[99]).is_none());
     }
 
     #[test]

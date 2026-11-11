@@ -462,10 +462,14 @@ impl SandboxApp {
         if self.running {
             self.physics.sync_scene(&mut self.scene, 1.0);
         }
+        let offset = self
+            .scene
+            .selection_bounds(&self.selected)
+            .map_or(0.5, |(min, max)| max.x - min.x + 0.5);
         self.record_edit();
         self.selected = self
             .scene
-            .duplicate_bodies(&self.selected, Vec2::new(0.5, 0.0));
+            .duplicate_bodies(&self.selected, Vec2::new(offset, 0.0));
         self.selection_drag = None;
         self.rebuild_after_edit();
         traces::record_traces(
@@ -1400,7 +1404,7 @@ impl SandboxApp {
                         ),
                         ("Space", "Play or pause"),
                         ("Delete", "Delete selected objects"),
-                        ("Ctrl+D", "Duplicate selected objects 0.5 m right"),
+                        ("Ctrl+D", "Duplicate selected objects to the right"),
                         ("Ctrl+Z / Ctrl+Shift+Z", "Undo / redo edits and paused states"),
                         ("Ctrl+N / Ctrl+O / Ctrl+S", "New / open / save"),
                         ("Mouse wheel", "Zoom at pointer"),
