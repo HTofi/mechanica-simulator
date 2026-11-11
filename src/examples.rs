@@ -111,6 +111,7 @@ pub fn pendulum() -> Scene {
         },
         color: [0, 145, 155, 255],
         glue_marker_size: None,
+        axle_marker_size: None,
     });
     scene.joints.push(Joint {
         id: scene.next_id(),
@@ -121,6 +122,7 @@ pub fn pendulum() -> Scene {
         kind: JointKind::Fixed,
         color: [200, 170, 255, 255],
         glue_marker_size: None,
+        axle_marker_size: None,
     });
     scene
 }
@@ -150,6 +152,7 @@ pub fn motorized_wheel() -> Scene {
         },
         color: [0, 145, 155, 255],
         glue_marker_size: None,
+        axle_marker_size: None,
     });
     scene
 }
@@ -179,6 +182,7 @@ pub fn spring() -> Scene {
         },
         color: [0, 145, 155, 255],
         glue_marker_size: None,
+        axle_marker_size: None,
     });
     scene
 }

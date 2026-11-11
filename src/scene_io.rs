@@ -201,6 +201,7 @@ mod tests {
             },
             color: [220, 80, 140, 255],
             glue_marker_size: None,
+            axle_marker_size: None,
         });
         scene.joints.push(Joint {
             id: 10,
@@ -211,6 +212,22 @@ mod tests {
             kind: JointKind::Fixed,
             color: [200, 170, 255, 255],
             glue_marker_size: Some(0.375),
+            axle_marker_size: None,
+        });
+        scene.joints.push(Joint {
+            id: 11,
+            body_a: None,
+            body_b: Some(7),
+            anchor_a: Vec2::new(2.0, 3.0),
+            anchor_b: Vec2::ZERO,
+            kind: JointKind::Revolute {
+                motor_enabled: false,
+                motor_speed: 2.0,
+                motor_torque: 10.0,
+            },
+            color: [0, 145, 155, 255],
+            glue_marker_size: None,
+            axle_marker_size: Some(0.25),
         });
         scene.tracers.push(Tracer {
             id: 9,

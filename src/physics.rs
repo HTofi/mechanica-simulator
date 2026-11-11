@@ -638,6 +638,7 @@ mod tests {
             kind: JointKind::Fixed,
             color: [200, 170, 255, 255],
             glue_marker_size: Some(0.25),
+            axle_marker_size: None,
         });
         let mut physics = Physics::new(&scene);
         for _ in 0..120 {

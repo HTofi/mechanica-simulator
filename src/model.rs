@@ -300,9 +300,12 @@ pub struct Joint {
     pub color: [u8; 4],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glue_marker_size: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axle_marker_size: Option<f32>,
 }
 
 pub const DEFAULT_GLUE_MARKER_SIZE: f32 = 0.12;
+pub const DEFAULT_AXLE_MARKER_SIZE: f32 = 0.12;
 
 fn default_joint_color() -> [u8; 4] {
     [0, 145, 155, 255]
@@ -610,6 +613,15 @@ impl Scene {
             {
                 return Err(format!(
                     "Joint {} has an invalid glue marker size",
+                    joint.id
+                ));
+            }
+            if joint
+                .axle_marker_size
+                .is_some_and(|size| !size.is_finite() || size <= 0.0)
+            {
+                return Err(format!(
+                    "Joint {} has an invalid axle marker size",
                     joint.id
                 ));
             }
@@ -1115,6 +1127,7 @@ mod tests {
                     kind: JointKind::Fixed,
                     color: [11, 22, 33, 44],
                     glue_marker_size: Some(0.075),
+                    axle_marker_size: None,
                 },
                 Joint {
                     id: 5,
@@ -1129,6 +1142,7 @@ mod tests {
                     },
                     color: [55, 66, 77, 88],
                     glue_marker_size: None,
+                    axle_marker_size: None,
                 },
                 Joint {
                     id: 6,
@@ -1143,6 +1157,7 @@ mod tests {
                     },
                     color: [99, 111, 122, 133],
                     glue_marker_size: None,
+                    axle_marker_size: None,
                 },
             ],
             tracers: vec![
@@ -1226,6 +1241,7 @@ mod tests {
             },
             color: default_joint_color(),
             glue_marker_size: None,
+            axle_marker_size: None,
         });
         scene.tracers.push(Tracer {
             id: 3,

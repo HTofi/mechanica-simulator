@@ -658,6 +658,8 @@ impl SandboxApp {
             color: self.fresh_color(),
             glue_marker_size: (self.tool == Tool::Glue)
                 .then_some(20.0 / self.camera.pixels_per_meter),
+            axle_marker_size: (self.tool == Tool::Axle)
+                .then_some(20.0 / self.camera.pixels_per_meter),
         });
         self.selected = first.body.or(second.body).into_iter().collect();
         self.tool_state.clear();

@@ -1,6 +1,7 @@
 use crate::camera::Camera;
 use crate::model::{
-    Body, DEFAULT_GLUE_MARKER_SIZE, JointKind, ObjectId, Scene, Shape, Vec2, triangulate_polygon,
+    Body, DEFAULT_AXLE_MARKER_SIZE, DEFAULT_GLUE_MARKER_SIZE, JointKind, ObjectId, Scene, Shape,
+    Vec2, triangulate_polygon,
 };
 use crate::tools::{Tool, ToolState};
 use crate::traces::{TraceSession, faded_color};
@@ -71,18 +72,22 @@ pub fn draw_scene(
         draw_body(painter, viewport, camera, body, selected.contains(&body.id));
     }
     for joint in &scene.joints {
-        let a = endpoint_world(scene, joint.body_a, joint.anchor_a);
-        let b = endpoint_world(scene, joint.body_b, joint.anchor_b);
-        let (Some(a), Some(b)) = (a, b) else {
+        let world_a = endpoint_world(scene, joint.body_a, joint.anchor_a);
+        let world_b = endpoint_world(scene, joint.body_b, joint.anchor_b);
+        let (Some(world_a), Some(world_b)) = (world_a, world_b) else {
             continue;
         };
-        let a = camera.world_to_screen(viewport, a);
-        let b = camera.world_to_screen(viewport, b);
+        let a = camera.world_to_screen(viewport, world_a);
+        let b = camera.world_to_screen(viewport, world_b);
         match joint.kind {
             JointKind::Revolute { .. } => {
                 painter.line_segment([a, b], Stroke::new(2.0, Color32::from_rgb(220, 165, 90)));
-                painter.circle_filled(a, 6.0, Color32::from_rgb(35, 39, 45));
-                painter.circle_stroke(a, 6.0, Stroke::new(2.0, SELECTED));
+                let diameter = glue_marker_size_pixels(
+                    joint.axle_marker_size.unwrap_or(DEFAULT_AXLE_MARKER_SIZE),
+                    camera.pixels_per_meter,
+                );
+                painter.circle_filled(a, diameter * 0.5, Color32::from_rgb(35, 39, 45));
+                painter.circle_stroke(a, diameter * 0.5, Stroke::new(2.0, SELECTED));
             }
             JointKind::Spring { .. } => {
                 draw_spring(painter, a, b, camera.pixels_per_meter, joint.color);
@@ -95,19 +100,20 @@ pub fn draw_scene(
                     joint.color[3],
                 );
                 painter.line_segment([a, b], Stroke::new(4.0, color));
-                let marker_size = glue_marker_size_pixels(
-                    joint.glue_marker_size.unwrap_or(DEFAULT_GLUE_MARKER_SIZE),
-                    camera.pixels_per_meter,
-                );
-                for endpoint in [a, b] {
-                    painter.rect_filled(
-                        Rect::from_center_size(
-                            endpoint,
-                            eframe::egui::vec2(marker_size, marker_size),
-                        ),
-                        (marker_size * 0.1).min(2.0),
+                let rotation = joint
+                    .body_a
+                    .or(joint.body_b)
+                    .and_then(|id| scene.body(id))
+                    .map_or(0.0, |body| body.rotation);
+                let world_size = joint.glue_marker_size.unwrap_or(DEFAULT_GLUE_MARKER_SIZE);
+                for endpoint in [world_a, world_b] {
+                    let points =
+                        glue_marker_points(viewport, camera, endpoint, rotation, world_size);
+                    painter.add(EguiShape::convex_polygon(
+                        points.to_vec(),
                         color,
-                    );
+                        Stroke::new(0.0, color),
+                    ));
                 }
             }
         }
@@ -360,6 +366,23 @@ fn add_trace_segment(
     }
     mesh.add_triangle(base, base + 1, base + 2);
     mesh.add_triangle(base + 1, base + 3, base + 2);
+}
+
+fn glue_marker_points(
+    viewport: Rect,
+    camera: Camera,
+    center: Vec2,
+    rotation: f32,
+    world_size: f32,
+) -> [Pos2; 4] {
+    let half = world_size * 0.5;
+    [
+        Vec2::new(-half, -half),
+        Vec2::new(half, -half),
+        Vec2::new(half, half),
+        Vec2::new(-half, half),
+    ]
+    .map(|point| camera.world_to_screen(viewport, center + point.rotate(rotation)))
 }
 
 fn glue_marker_size_pixels(world_size: f32, pixels_per_meter: f32) -> f32 {
@@ -664,6 +687,18 @@ mod tests {
             Color32::RED,
         );
         assert_eq!(mesh.vertices.len(), 4);
+    }
+
+    #[test]
+    fn glue_markers_rotate_with_the_attached_body() {
+        let viewport = Rect::from_min_size(Pos2::ZERO, eframe::egui::vec2(800.0, 600.0));
+        let camera = Camera::default();
+        let rotation = std::f32::consts::FRAC_PI_2;
+        let points = glue_marker_points(viewport, camera, Vec2::ZERO, rotation, 0.2);
+        let expected = camera.world_to_screen(viewport, Vec2::new(0.1, -0.1));
+        assert!(points[0].distance(expected) < 0.0001);
+        let unrotated = glue_marker_points(viewport, camera, Vec2::ZERO, 0.0, 0.2);
+        assert!(points[0].distance(unrotated[0]) > 0.1);
     }
 
     #[test]
