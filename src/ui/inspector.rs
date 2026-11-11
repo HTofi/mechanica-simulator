@@ -180,7 +180,12 @@ pub fn show(
                     .changed();
                 ui.end_row();
                 ui.label("Fast-moving / CCD");
-                result.changed |= ui.checkbox(&mut body.ccd, "Prevent tunneling").changed();
+                result.changed |= ui
+                    .checkbox(&mut body.ccd, "Prevent tunneling")
+                    .on_hover_text(
+                        "Also sweep moving/kinematic bodies. Fast bodies already sweep fixed colliders automatically; 0 global CCD substeps disables both.",
+                    )
+                    .changed();
                 ui.end_row();
             });
         });

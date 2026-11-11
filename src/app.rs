@@ -50,6 +50,11 @@ pub struct SandboxApp {
     preferred_solver_iterations: u32,
     preferred_substeps: u32,
     preferred_length_unit: f32,
+    preferred_internal_pgs_iterations: u32,
+    preferred_internal_stabilization_iterations: u32,
+    preferred_max_ccd_substeps: u32,
+    preferred_prediction_distance: f32,
+    preferred_allowed_linear_error: f32,
     camera: Camera,
     tool: Tool,
     tool_state: ToolState,
@@ -93,6 +98,12 @@ impl SandboxApp {
             scene.solver_iterations = preferences.solver_iterations;
             scene.substeps = preferences.substeps;
             scene.length_unit = preferences.length_unit;
+            scene.num_internal_pgs_iterations = preferences.num_internal_pgs_iterations;
+            scene.num_internal_stabilization_iterations =
+                preferences.num_internal_stabilization_iterations;
+            scene.max_ccd_substeps = preferences.max_ccd_substeps;
+            scene.normalized_prediction_distance = preferences.normalized_prediction_distance;
+            scene.normalized_allowed_linear_error = preferences.normalized_allowed_linear_error;
         }
         let physics = Physics::new(&scene);
         let camera = scene.camera.map(Camera::from).unwrap_or_default();
@@ -107,6 +118,12 @@ impl SandboxApp {
             preferred_solver_iterations: preferences.solver_iterations,
             preferred_substeps: preferences.substeps,
             preferred_length_unit: preferences.length_unit,
+            preferred_internal_pgs_iterations: preferences.num_internal_pgs_iterations,
+            preferred_internal_stabilization_iterations: preferences
+                .num_internal_stabilization_iterations,
+            preferred_max_ccd_substeps: preferences.max_ccd_substeps,
+            preferred_prediction_distance: preferences.normalized_prediction_distance,
+            preferred_allowed_linear_error: preferences.normalized_allowed_linear_error,
             camera,
             tool: Tool::Select,
             tool_state: ToolState::default(),
@@ -192,6 +209,11 @@ impl SandboxApp {
             solver_iterations: self.preferred_solver_iterations,
             substeps: self.preferred_substeps,
             length_unit: self.preferred_length_unit,
+            num_internal_pgs_iterations: self.preferred_internal_pgs_iterations,
+            num_internal_stabilization_iterations: self.preferred_internal_stabilization_iterations,
+            max_ccd_substeps: self.preferred_max_ccd_substeps,
+            normalized_prediction_distance: self.preferred_prediction_distance,
+            normalized_allowed_linear_error: self.preferred_allowed_linear_error,
         };
         if let Err(error) = scene_io::save_preferences(&preferences) {
             self.status = error;
@@ -231,6 +253,12 @@ impl SandboxApp {
                 scene.solver_iterations = self.preferred_solver_iterations;
                 scene.substeps = self.preferred_substeps;
                 scene.length_unit = self.preferred_length_unit;
+                scene.num_internal_pgs_iterations = self.preferred_internal_pgs_iterations;
+                scene.num_internal_stabilization_iterations =
+                    self.preferred_internal_stabilization_iterations;
+                scene.max_ccd_substeps = self.preferred_max_ccd_substeps;
+                scene.normalized_prediction_distance = self.preferred_prediction_distance;
+                scene.normalized_allowed_linear_error = self.preferred_allowed_linear_error;
                 self.set_scene(scene);
             }
             PendingAction::Open => self.open_dialog(),
@@ -1311,7 +1339,7 @@ impl SandboxApp {
             .resizable(false)
             .default_rect(Rect::from_center_size(
                 context.content_rect().center(),
-                egui::vec2(340.0, 430.0),
+                egui::vec2(340.0, 600.0),
             ))
             .show(context, |ui| {
                 ui.checkbox(&mut self.show_inspector, "Show inspector");
@@ -1355,10 +1383,78 @@ impl SandboxApp {
                         )
                         .changed();
                 });
+                ui.horizontal(|ui| {
+                    ui.label("Internal PGS iterations");
+                    scene_changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut self.scene.num_internal_pgs_iterations)
+                                .range(1..=64),
+                        )
+                        .on_hover_text(
+                            "Projected Gauss-Seidel passes within each solver iteration",
+                        )
+                        .changed();
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Stabilization iterations");
+                    scene_changed |= ui
+                        .add(
+                            egui::DragValue::new(
+                                &mut self.scene.num_internal_stabilization_iterations,
+                            )
+                            .range(0..=64),
+                        )
+                        .on_hover_text(
+                            "Unbiased relaxation passes per solver iteration; 0 disables them",
+                        )
+                        .changed();
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Max CCD substeps");
+                    scene_changed |= ui
+                        .add(egui::DragValue::new(&mut self.scene.max_ccd_substeps).range(0..=64))
+                        .on_hover_text(
+                            "Limit collision motion-clamping substeps; 0 disables all CCD. Separate from physics substeps.",
+                        )
+                        .changed();
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Prediction distance");
+                    scene_changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut self.scene.normalized_prediction_distance)
+                                .range(0.0..=1.0)
+                                .speed(0.001)
+                                .max_decimals(3),
+                        )
+                        .on_hover_text(
+                            "Predictive contact distance, normalized and scaled by length unit",
+                        )
+                        .changed();
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Allowed linear error");
+                    scene_changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut self.scene.normalized_allowed_linear_error)
+                                .range(0.0..=0.1)
+                                .speed(0.0001)
+                                .max_decimals(5),
+                        )
+                        .on_hover_text(
+                            "Geometric contact error tolerance, scaled by length unit; default 0.005",
+                        )
+                        .changed();
+                });
                 if ui.button("Reset physics defaults").clicked() {
                     self.scene.solver_iterations = 4;
                     self.scene.substeps = 1;
                     self.scene.length_unit = 1.0;
+                    self.scene.num_internal_pgs_iterations = 1;
+                    self.scene.num_internal_stabilization_iterations = 1;
+                    self.scene.max_ccd_substeps = 1;
+                    self.scene.normalized_prediction_distance = 0.02;
+                    self.scene.normalized_allowed_linear_error = 0.005;
                     scene_changed = true;
                 }
                 ui.separator();
@@ -1389,6 +1485,14 @@ impl SandboxApp {
                     self.preferred_solver_iterations = self.scene.solver_iterations;
                     self.preferred_substeps = self.scene.substeps;
                     self.preferred_length_unit = self.scene.length_unit;
+                    self.preferred_internal_pgs_iterations =
+                        self.scene.num_internal_pgs_iterations;
+                    self.preferred_internal_stabilization_iterations =
+                        self.scene.num_internal_stabilization_iterations;
+                    self.preferred_max_ccd_substeps = self.scene.max_ccd_substeps;
+                    self.preferred_prediction_distance = self.scene.normalized_prediction_distance;
+                    self.preferred_allowed_linear_error =
+                        self.scene.normalized_allowed_linear_error;
                     self.save_preferences();
                     self.rebuild_after_edit();
                 }

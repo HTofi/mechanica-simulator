@@ -369,6 +369,16 @@ pub struct Scene {
     pub substeps: u32,
     #[serde(default = "default_length_unit")]
     pub length_unit: f32,
+    #[serde(default = "default_num_internal_pgs_iterations")]
+    pub num_internal_pgs_iterations: u32,
+    #[serde(default = "default_num_internal_stabilization_iterations")]
+    pub num_internal_stabilization_iterations: u32,
+    #[serde(default = "default_max_ccd_substeps")]
+    pub max_ccd_substeps: u32,
+    #[serde(default = "default_normalized_prediction_distance")]
+    pub normalized_prediction_distance: f32,
+    #[serde(default = "default_normalized_allowed_linear_error")]
+    pub normalized_allowed_linear_error: f32,
     pub bodies: Vec<Body>,
     #[serde(default)]
     pub joints: Vec<Joint>,
@@ -400,6 +410,26 @@ fn default_length_unit() -> f32 {
     1.0
 }
 
+fn default_num_internal_pgs_iterations() -> u32 {
+    1
+}
+
+fn default_num_internal_stabilization_iterations() -> u32 {
+    1
+}
+
+fn default_max_ccd_substeps() -> u32 {
+    1
+}
+
+fn default_normalized_prediction_distance() -> f32 {
+    0.02
+}
+
+fn default_normalized_allowed_linear_error() -> f32 {
+    0.005
+}
+
 impl Default for Scene {
     fn default() -> Self {
         Self {
@@ -413,6 +443,11 @@ impl Default for Scene {
             solver_iterations: default_solver_iterations(),
             substeps: default_substeps(),
             length_unit: default_length_unit(),
+            num_internal_pgs_iterations: default_num_internal_pgs_iterations(),
+            num_internal_stabilization_iterations: default_num_internal_stabilization_iterations(),
+            max_ccd_substeps: default_max_ccd_substeps(),
+            normalized_prediction_distance: default_normalized_prediction_distance(),
+            normalized_allowed_linear_error: default_normalized_allowed_linear_error(),
             bodies: Vec::new(),
             joints: Vec::new(),
             tracers: Vec::new(),
@@ -578,6 +613,27 @@ impl Scene {
         }
         if !self.length_unit.is_finite() || self.length_unit <= 0.0 {
             return Err("Length unit must be positive and finite".into());
+        }
+        if !(1..=64).contains(&self.num_internal_pgs_iterations) {
+            return Err("Internal PGS iterations must be between 1 and 64".into());
+        }
+        if !(0..=64).contains(&self.num_internal_stabilization_iterations) {
+            return Err("Internal stabilization iterations must be between 0 and 64".into());
+        }
+        if !(0..=64).contains(&self.max_ccd_substeps) {
+            return Err("Maximum CCD substeps must be between 0 and 64".into());
+        }
+        if !self.normalized_prediction_distance.is_finite()
+            || !(0.0..=1.0).contains(&self.normalized_prediction_distance)
+        {
+            return Err("Normalized prediction distance must be finite and between 0 and 1".into());
+        }
+        if !self.normalized_allowed_linear_error.is_finite()
+            || !(0.0..=0.1).contains(&self.normalized_allowed_linear_error)
+        {
+            return Err(
+                "Normalized allowed linear error must be finite and between 0 and 0.1".into(),
+            );
         }
         for (index, body) in self.bodies.iter().enumerate() {
             body.validate()?;
@@ -1274,6 +1330,11 @@ mod tests {
         assert_eq!(legacy.solver_iterations, 4);
         assert_eq!(legacy.substeps, 1);
         assert_eq!(legacy.length_unit, 1.0);
+        assert_eq!(legacy.num_internal_pgs_iterations, 1);
+        assert_eq!(legacy.num_internal_stabilization_iterations, 1);
+        assert_eq!(legacy.max_ccd_substeps, 1);
+        assert_eq!(legacy.normalized_prediction_distance, 0.02);
+        assert_eq!(legacy.normalized_allowed_linear_error, 0.005);
         assert_eq!(legacy.sky_top, [82, 164, 226, 255]);
         assert_eq!(legacy.sky_bottom, [190, 222, 242, 255]);
         assert!(legacy.tracers.is_empty());
@@ -1299,6 +1360,50 @@ mod tests {
             ..Scene::default()
         };
         assert!(invalid_length_unit.validate().is_err());
+        for invalid in [
+            Scene {
+                num_internal_pgs_iterations: 0,
+                ..Scene::default()
+            },
+            Scene {
+                num_internal_pgs_iterations: 65,
+                ..Scene::default()
+            },
+            Scene {
+                num_internal_stabilization_iterations: 65,
+                ..Scene::default()
+            },
+            Scene {
+                max_ccd_substeps: 65,
+                ..Scene::default()
+            },
+            Scene {
+                normalized_prediction_distance: -0.01,
+                ..Scene::default()
+            },
+            Scene {
+                normalized_prediction_distance: 1.01,
+                ..Scene::default()
+            },
+            Scene {
+                normalized_prediction_distance: f32::NAN,
+                ..Scene::default()
+            },
+            Scene {
+                normalized_allowed_linear_error: -0.001,
+                ..Scene::default()
+            },
+            Scene {
+                normalized_allowed_linear_error: 0.101,
+                ..Scene::default()
+            },
+            Scene {
+                normalized_allowed_linear_error: f32::INFINITY,
+                ..Scene::default()
+            },
+        ] {
+            assert!(invalid.validate().is_err());
+        }
     }
 
     #[test]

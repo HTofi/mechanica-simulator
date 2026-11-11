@@ -165,6 +165,20 @@ impl Physics {
         self.world.gravity = vector(scene.gravity);
         self.world.integration_parameters.num_solver_iterations = scene.solver_iterations as usize;
         self.world.integration_parameters.length_unit = scene.length_unit;
+        self.world
+            .integration_parameters
+            .num_internal_pgs_iterations = scene.num_internal_pgs_iterations as usize;
+        self.world
+            .integration_parameters
+            .num_internal_stabilization_iterations =
+            scene.num_internal_stabilization_iterations as usize;
+        self.world.integration_parameters.max_ccd_substeps = scene.max_ccd_substeps as usize;
+        self.world
+            .integration_parameters
+            .normalized_prediction_distance = scene.normalized_prediction_distance;
+        self.world
+            .integration_parameters
+            .normalized_allowed_linear_error = scene.normalized_allowed_linear_error;
         self.world.integration_parameters.dt = FIXED_DT / scene.substeps as f32;
         for _ in 0..scene.substeps {
             self.apply_forces(scene, mouse_drag);
@@ -410,6 +424,11 @@ mod tests {
             solver_iterations: 12,
             substeps: 4,
             length_unit: 100.0,
+            num_internal_pgs_iterations: 7,
+            num_internal_stabilization_iterations: 3,
+            max_ccd_substeps: 9,
+            normalized_prediction_distance: 0.08,
+            normalized_allowed_linear_error: 0.04,
             ..Scene::default()
         };
         scene
@@ -423,6 +442,35 @@ mod tests {
         );
         assert!((physics.world.integration_parameters.dt - FIXED_DT / 4.0).abs() < 0.0000001);
         assert_eq!(physics.world.integration_parameters.length_unit, 100.0);
+        assert_eq!(
+            physics
+                .world
+                .integration_parameters
+                .num_internal_pgs_iterations,
+            7
+        );
+        assert_eq!(
+            physics
+                .world
+                .integration_parameters
+                .num_internal_stabilization_iterations,
+            3
+        );
+        assert_eq!(physics.world.integration_parameters.max_ccd_substeps, 9);
+        assert_eq!(
+            physics
+                .world
+                .integration_parameters
+                .normalized_prediction_distance,
+            0.08
+        );
+        assert_eq!(
+            physics
+                .world
+                .integration_parameters
+                .normalized_allowed_linear_error,
+            0.04
+        );
     }
 
     fn spring_total_energy(physics: &Physics, scene: &Scene) -> f32 {

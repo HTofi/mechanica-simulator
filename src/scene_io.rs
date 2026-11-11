@@ -17,6 +17,11 @@ pub struct Preferences {
     pub solver_iterations: u32,
     pub substeps: u32,
     pub length_unit: f32,
+    pub num_internal_pgs_iterations: u32,
+    pub num_internal_stabilization_iterations: u32,
+    pub max_ccd_substeps: u32,
+    pub normalized_prediction_distance: f32,
+    pub normalized_allowed_linear_error: f32,
 }
 
 impl Default for Preferences {
@@ -32,6 +37,11 @@ impl Default for Preferences {
             solver_iterations: 4,
             substeps: 1,
             length_unit: 1.0,
+            num_internal_pgs_iterations: 1,
+            num_internal_stabilization_iterations: 1,
+            max_ccd_substeps: 1,
+            normalized_prediction_distance: 0.02,
+            normalized_allowed_linear_error: 0.005,
         }
     }
 }
@@ -108,8 +118,15 @@ fn load_preferences_from(path: &Path) -> Option<Preferences> {
         && (1..=64).contains(&preferences.solver_iterations)
         && (1..=16).contains(&preferences.substeps)
         && preferences.length_unit.is_finite()
-        && preferences.length_unit > 0.0)
-        .then_some(preferences)
+        && preferences.length_unit > 0.0
+        && (1..=64).contains(&preferences.num_internal_pgs_iterations)
+        && (0..=64).contains(&preferences.num_internal_stabilization_iterations)
+        && (0..=64).contains(&preferences.max_ccd_substeps)
+        && preferences.normalized_prediction_distance.is_finite()
+        && (0.0..=1.0).contains(&preferences.normalized_prediction_distance)
+        && preferences.normalized_allowed_linear_error.is_finite()
+        && (0.0..=0.1).contains(&preferences.normalized_allowed_linear_error))
+    .then_some(preferences)
 }
 
 pub fn load_preferences() -> Preferences {
@@ -181,6 +198,11 @@ mod tests {
             solver_iterations: 12,
             substeps: 4,
             length_unit: 100.0,
+            num_internal_pgs_iterations: 8,
+            num_internal_stabilization_iterations: 2,
+            max_ccd_substeps: 6,
+            normalized_prediction_distance: 0.04,
+            normalized_allowed_linear_error: 0.0001,
             ..Scene::default()
         };
         scene.bodies.push(Body::new(
@@ -271,6 +293,11 @@ mod tests {
             solver_iterations: 12,
             substeps: 4,
             length_unit: 100.0,
+            num_internal_pgs_iterations: 8,
+            num_internal_stabilization_iterations: 3,
+            max_ccd_substeps: 5,
+            normalized_prediction_distance: 0.04,
+            normalized_allowed_linear_error: 0.01,
         };
         save_preferences_to(&path, &preferences).unwrap();
         assert_eq!(load_preferences_from(&path), Some(preferences));
@@ -288,6 +315,11 @@ mod tests {
                 solver_iterations: 4,
                 substeps: 1,
                 length_unit: 1.0,
+                num_internal_pgs_iterations: 1,
+                num_internal_stabilization_iterations: 1,
+                max_ccd_substeps: 1,
+                normalized_prediction_distance: 0.02,
+                normalized_allowed_linear_error: 0.005,
             })
         );
         fs::remove_file(path).unwrap();
