@@ -46,6 +46,10 @@ impl Vec2 {
     pub fn is_finite(self) -> bool {
         self.x.is_finite() && self.y.is_finite()
     }
+
+    pub fn scaled(self, scale: Self) -> Self {
+        Self::new(self.x * scale.x, self.y * scale.y)
+    }
 }
 
 impl Add for Vec2 {
@@ -117,6 +121,40 @@ impl Shape {
             Self::Circle { .. } => [90, 210, 255],
             Self::Box { .. } => [255, 145, 100],
             Self::Polygon { .. } => [190, 150, 255],
+        }
+    }
+
+    pub fn local_bounds(&self) -> (Vec2, Vec2) {
+        match self {
+            Self::Circle { radius } => {
+                let extent = Vec2::new(*radius, *radius);
+                (Vec2::ZERO - extent, extent)
+            }
+            Self::Box { half_extents } => (Vec2::ZERO - *half_extents, *half_extents),
+            Self::Polygon { vertices } => {
+                let mut vertices = vertices.iter().copied();
+                let first = vertices.next().unwrap_or(Vec2::ZERO);
+                vertices.fold((first, first), |(min, max), point| {
+                    (
+                        Vec2::new(min.x.min(point.x), min.y.min(point.y)),
+                        Vec2::new(max.x.max(point.x), max.y.max(point.y)),
+                    )
+                })
+            }
+        }
+    }
+
+    pub fn scaled(&self, scale: Vec2) -> Self {
+        match self {
+            Self::Circle { radius } => Self::Circle {
+                radius: radius * scale.x.max(scale.y),
+            },
+            Self::Box { half_extents } => Self::Box {
+                half_extents: half_extents.scaled(scale),
+            },
+            Self::Polygon { vertices } => Self::Polygon {
+                vertices: vertices.iter().map(|point| point.scaled(scale)).collect(),
+            },
         }
     }
 
@@ -527,6 +565,57 @@ impl Scene {
         }
     }
 
+    pub fn resize_body(
+        &mut self,
+        id: ObjectId,
+        scale: Vec2,
+        fixed_local: Vec2,
+    ) -> Result<(), String> {
+        if !scale.is_finite() || scale.x <= 0.0 || scale.y <= 0.0 {
+            return Err("Resize scale must be positive and finite".into());
+        }
+        let index = self
+            .bodies
+            .iter()
+            .position(|body| body.id == id)
+            .ok_or_else(|| format!("Body {id} does not exist"))?;
+        let mut candidate = self.bodies[index].clone();
+        candidate.shape = candidate.shape.scaled(scale);
+        candidate.position += fixed_local.rotate(candidate.rotation)
+            - fixed_local.scaled(scale).rotate(candidate.rotation);
+        candidate.validate()?;
+
+        let mut joints = self.joints.clone();
+        for joint in &mut joints {
+            if joint.body_a == Some(id) {
+                joint.anchor_a = joint.anchor_a.scaled(scale);
+            }
+            if joint.body_b == Some(id) {
+                joint.anchor_b = joint.anchor_b.scaled(scale);
+            }
+            if !joint.anchor_a.is_finite() || !joint.anchor_b.is_finite() {
+                return Err(format!("Joint {} has invalid resized anchors", joint.id));
+            }
+        }
+        let mut tracers = self.tracers.clone();
+        for tracer in &mut tracers {
+            if tracer.body == id {
+                tracer.local_anchor = tracer.local_anchor.scaled(scale);
+                if !tracer.local_anchor.is_finite() {
+                    return Err(format!(
+                        "Tracer {} has an invalid resized anchor",
+                        tracer.id
+                    ));
+                }
+            }
+        }
+
+        self.bodies[index] = candidate;
+        self.joints = joints;
+        self.tracers = tracers;
+        Ok(())
+    }
+
     pub fn duplicate_bodies(&mut self, selected: &[ObjectId], offset: Vec2) -> Vec<ObjectId> {
         let mut next_id = self.next_id();
         let mut id_map = Vec::new();
@@ -903,6 +992,13 @@ pub fn validate_polygon(vertices: &[Vec2]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn assert_vec2_near(actual: Vec2, expected: Vec2) {
+        assert!(
+            (actual - expected).length() < 0.00001,
+            "{actual:?} != {expected:?}"
+        );
+    }
 
     #[test]
     fn body_point_transform_round_trip() {
@@ -1341,6 +1437,425 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(scene, original);
+    }
+
+    #[test]
+    fn shape_local_bounds_and_scaling_use_local_axes() {
+        let circle = Shape::Circle { radius: 0.75 };
+        assert_eq!(
+            circle.local_bounds(),
+            (Vec2::new(-0.75, -0.75), Vec2::new(0.75, 0.75))
+        );
+        assert_eq!(
+            circle.scaled(Vec2::new(2.0, 2.0)),
+            Shape::Circle { radius: 1.5 }
+        );
+
+        let rectangle = Shape::Box {
+            half_extents: Vec2::new(1.0, 0.5),
+        };
+        assert_eq!(
+            rectangle.local_bounds(),
+            (Vec2::new(-1.0, -0.5), Vec2::new(1.0, 0.5))
+        );
+        assert_eq!(
+            rectangle.scaled(Vec2::new(2.0, 3.0)),
+            Shape::Box {
+                half_extents: Vec2::new(2.0, 1.5)
+            }
+        );
+
+        let polygon = Shape::Polygon {
+            vertices: vec![
+                Vec2::new(1.0, -1.0),
+                Vec2::new(3.0, -1.0),
+                Vec2::new(3.0, 2.0),
+                Vec2::new(1.0, 2.0),
+            ],
+        };
+        assert_eq!(
+            polygon.local_bounds(),
+            (Vec2::new(1.0, -1.0), Vec2::new(3.0, 2.0))
+        );
+        assert_eq!(
+            polygon.scaled(Vec2::new(2.0, 0.5)),
+            Shape::Polygon {
+                vertices: vec![
+                    Vec2::new(2.0, -0.5),
+                    Vec2::new(6.0, -0.5),
+                    Vec2::new(6.0, 1.0),
+                    Vec2::new(2.0, 1.0),
+                ]
+            }
+        );
+    }
+
+    #[test]
+    fn resize_body_scales_each_axis_around_its_fixed_side_handle() {
+        for (scale, fixed_local) in [
+            (Vec2::new(2.0, 1.0), Vec2::new(-1.0, 0.5)),
+            (Vec2::new(1.0, 3.0), Vec2::new(1.0, -0.5)),
+        ] {
+            let original = Body::new(
+                1,
+                Shape::Box {
+                    half_extents: Vec2::new(1.0, 0.5),
+                },
+                Vec2::new(2.0, 3.0),
+            );
+            let fixed_world = original.world_point(fixed_local);
+            let expected_position = original.position + fixed_local - fixed_local.scaled(scale);
+            let mut scene = Scene {
+                bodies: vec![original.clone()],
+                ..Scene::default()
+            };
+
+            scene.resize_body(1, scale, fixed_local).unwrap();
+
+            let resized = scene.body(1).unwrap();
+            assert_eq!(resized.shape, original.shape.scaled(scale));
+            assert_vec2_near(resized.position, expected_position);
+            assert_vec2_near(resized.world_point(fixed_local.scaled(scale)), fixed_world);
+            assert_eq!(
+                resized.shape.local_bounds(),
+                (
+                    Vec2::new(-1.0, -0.5).scaled(scale),
+                    Vec2::new(1.0, 0.5).scaled(scale),
+                )
+            );
+            scene.validate().unwrap();
+        }
+    }
+
+    #[test]
+    fn resize_body_keeps_every_uniform_corner_world_stationary() {
+        for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            let original = Body::new(
+                1,
+                Shape::Box {
+                    half_extents: Vec2::new(1.0, 0.5),
+                },
+                Vec2::new(-2.0, 3.0),
+            );
+            let fixed_local = Vec2::new(x, y * 0.5);
+            let fixed_world = original.world_point(fixed_local);
+            let scale = Vec2::new(1.75, 1.75);
+            let mut scene = Scene {
+                bodies: vec![original],
+                ..Scene::default()
+            };
+
+            scene.resize_body(1, scale, fixed_local).unwrap();
+
+            let resized = scene.body(1).unwrap();
+            assert_vec2_near(resized.world_point(fixed_local.scaled(scale)), fixed_world);
+            assert_eq!(
+                resized.shape,
+                Shape::Box {
+                    half_extents: Vec2::new(1.75, 0.875)
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn resize_body_preserves_rotated_off_center_fixed_point_without_recentering() {
+        let vertices = vec![
+            Vec2::new(1.0, 0.0),
+            Vec2::new(3.0, 0.0),
+            Vec2::new(3.0, 1.0),
+            Vec2::new(2.0, 1.0),
+            Vec2::new(2.0, 2.0),
+            Vec2::new(1.0, 2.0),
+        ];
+        let mut original = Body::new(
+            1,
+            Shape::Polygon {
+                vertices: vertices.clone(),
+            },
+            Vec2::new(-4.0, 5.0),
+        );
+        original.rotation = 0.73;
+        original.linear_velocity = Vec2::new(2.0, -3.0);
+        original.angular_velocity = 1.25;
+        let scale = Vec2::new(1.4, 0.65);
+        let fixed_local = Vec2::new(2.0, 1.5);
+        let fixed_world = original.world_point(fixed_local);
+        let mut expected = original.clone();
+        expected.shape = original.shape.scaled(scale);
+        expected.position += fixed_local.rotate(original.rotation)
+            - fixed_local.scaled(scale).rotate(original.rotation);
+        let mut scene = Scene {
+            bodies: vec![original],
+            ..Scene::default()
+        };
+
+        scene.resize_body(1, scale, fixed_local).unwrap();
+
+        assert_eq!(scene.body(1), Some(&expected));
+        assert_vec2_near(
+            scene
+                .body(1)
+                .unwrap()
+                .world_point(fixed_local.scaled(scale)),
+            fixed_world,
+        );
+        let Shape::Polygon { vertices: resized } = &scene.body(1).unwrap().shape else {
+            panic!("Expected polygon");
+        };
+        for (actual, original) in resized.iter().zip(vertices) {
+            assert_vec2_near(*actual, original.scaled(scale));
+        }
+        scene.validate().unwrap();
+    }
+
+    #[test]
+    fn resize_body_scales_only_attached_body_anchors() {
+        let first = Body::new(
+            1,
+            Shape::Box {
+                half_extents: Vec2::new(1.0, 0.5),
+            },
+            Vec2::ZERO,
+        );
+        let second = Body::new(2, Shape::Circle { radius: 0.5 }, Vec2::new(3.0, 0.0));
+        let mut scene = Scene {
+            bodies: vec![first, second.clone()],
+            joints: vec![
+                Joint {
+                    id: 3,
+                    body_a: Some(1),
+                    body_b: Some(2),
+                    anchor_a: Vec2::new(0.2, -0.4),
+                    anchor_b: Vec2::new(0.7, 0.8),
+                    kind: JointKind::Fixed,
+                    color: [11, 22, 33, 44],
+                    glue_marker_size: Some(0.075),
+                    axle_marker_size: Some(0.09),
+                },
+                Joint {
+                    id: 4,
+                    body_a: Some(2),
+                    body_b: Some(1),
+                    anchor_a: Vec2::new(-0.3, 0.6),
+                    anchor_b: Vec2::new(-0.5, 0.25),
+                    kind: JointKind::Spring {
+                        rest_length: 1.25,
+                        stiffness: 30.0,
+                        damping: 4.0,
+                    },
+                    color: [55, 66, 77, 88],
+                    glue_marker_size: None,
+                    axle_marker_size: None,
+                },
+            ],
+            tracers: vec![
+                Tracer {
+                    id: 5,
+                    body: 1,
+                    local_anchor: Vec2::new(0.3, -0.2),
+                    color: [1, 2, 3, 4],
+                    stroke_width: 3.0,
+                    duration: 15.0,
+                },
+                Tracer {
+                    id: 6,
+                    body: 2,
+                    local_anchor: Vec2::new(-0.35, 0.45),
+                    color: [5, 6, 7, 8],
+                    stroke_width: 4.0,
+                    duration: 25.0,
+                },
+            ],
+            ..Scene::default()
+        };
+        let scale = Vec2::new(2.0, 0.5);
+        let mut expected_joints = scene.joints.clone();
+        expected_joints[0].anchor_a = expected_joints[0].anchor_a.scaled(scale);
+        expected_joints[1].anchor_b = expected_joints[1].anchor_b.scaled(scale);
+        let mut expected_tracers = scene.tracers.clone();
+        expected_tracers[0].local_anchor = expected_tracers[0].local_anchor.scaled(scale);
+
+        scene.resize_body(1, scale, Vec2::ZERO).unwrap();
+
+        assert_eq!(scene.body(2), Some(&second));
+        assert_eq!(scene.joints, expected_joints);
+        assert_eq!(scene.tracers, expected_tracers);
+        scene.validate().unwrap();
+    }
+
+    #[test]
+    fn resize_body_preserves_background_anchors_and_spring_configuration() {
+        let mut scene = Scene {
+            bodies: vec![Body::new(
+                1,
+                Shape::Box {
+                    half_extents: Vec2::new(1.0, 0.5),
+                },
+                Vec2::ZERO,
+            )],
+            joints: vec![
+                Joint {
+                    id: 2,
+                    body_a: Some(1),
+                    body_b: None,
+                    anchor_a: Vec2::new(0.25, -0.5),
+                    anchor_b: Vec2::new(4.0, -3.0),
+                    kind: JointKind::Spring {
+                        rest_length: 2.75,
+                        stiffness: 18.0,
+                        damping: 2.0,
+                    },
+                    color: [1, 2, 3, 4],
+                    glue_marker_size: Some(0.08),
+                    axle_marker_size: Some(0.1),
+                },
+                Joint {
+                    id: 3,
+                    body_a: None,
+                    body_b: Some(1),
+                    anchor_a: Vec2::new(-2.0, 5.0),
+                    anchor_b: Vec2::new(-0.75, 0.2),
+                    kind: JointKind::Revolute {
+                        motor_enabled: true,
+                        motor_speed: 2.0,
+                        motor_torque: 8.0,
+                    },
+                    color: [5, 6, 7, 8],
+                    glue_marker_size: None,
+                    axle_marker_size: Some(0.12),
+                },
+            ],
+            ..Scene::default()
+        };
+        let scale = Vec2::new(1.5, 2.5);
+        let mut expected = scene.joints.clone();
+        expected[0].anchor_a = expected[0].anchor_a.scaled(scale);
+        expected[1].anchor_b = expected[1].anchor_b.scaled(scale);
+
+        scene.resize_body(1, scale, Vec2::ZERO).unwrap();
+
+        assert_eq!(scene.joints, expected);
+        assert_eq!(scene.joints[0].anchor_b, Vec2::new(4.0, -3.0));
+        assert_eq!(scene.joints[1].anchor_a, Vec2::new(-2.0, 5.0));
+        scene.validate().unwrap();
+    }
+
+    #[test]
+    fn resize_body_rejects_invalid_geometry_without_partial_changes() {
+        let mut scene = Scene {
+            bodies: vec![Body::new(
+                1,
+                Shape::Box {
+                    half_extents: Vec2::new(0.1, 0.2),
+                },
+                Vec2::new(2.0, 3.0),
+            )],
+            joints: vec![Joint {
+                id: 2,
+                body_a: Some(1),
+                body_b: None,
+                anchor_a: Vec2::new(0.05, -0.1),
+                anchor_b: Vec2::new(3.0, 4.0),
+                kind: JointKind::Fixed,
+                color: default_joint_color(),
+                glue_marker_size: Some(0.08),
+                axle_marker_size: None,
+            }],
+            tracers: vec![Tracer {
+                id: 3,
+                body: 1,
+                local_anchor: Vec2::new(-0.04, 0.08),
+                color: default_tracer_color(),
+                stroke_width: DEFAULT_TRACER_STROKE_WIDTH,
+                duration: DEFAULT_TRACER_DURATION,
+            }],
+            ..Scene::default()
+        };
+        scene.validate().unwrap();
+        let original = scene.clone();
+
+        for scale in [
+            Vec2::ZERO,
+            Vec2::new(-1.0, 1.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(f32::NAN, 1.0),
+            Vec2::new(f32::INFINITY, 1.0),
+            Vec2::new(1.0, f32::NAN),
+            Vec2::new(1.0, f32::NEG_INFINITY),
+        ] {
+            assert!(scene.resize_body(1, scale, Vec2::ZERO).is_err());
+            assert_eq!(scene, original);
+        }
+        assert!(
+            scene
+                .resize_body(99, Vec2::new(2.0, 2.0), Vec2::ZERO)
+                .is_err()
+        );
+        assert_eq!(scene, original);
+        for fixed_local in [Vec2::new(f32::NAN, 0.0), Vec2::new(0.0, f32::INFINITY)] {
+            assert!(
+                scene
+                    .resize_body(1, Vec2::new(2.0, 2.0), fixed_local)
+                    .is_err()
+            );
+            assert_eq!(scene, original);
+        }
+
+        assert!(
+            scene
+                .resize_body(1, Vec2::new(0.01, 1.0), Vec2::ZERO)
+                .is_err()
+        );
+        assert_eq!(scene, original);
+
+        let mut minimum_box = original.clone();
+        minimum_box
+            .resize_body(1, Vec2::new(0.05, 0.025), Vec2::ZERO)
+            .unwrap();
+        minimum_box.validate().unwrap();
+
+        let mut circle_scene = original.clone();
+        circle_scene.bodies[0].shape = Shape::Circle { radius: 0.01 };
+        let original_circle = circle_scene.clone();
+        assert!(
+            circle_scene
+                .resize_body(1, Vec2::new(0.1, 0.1), Vec2::ZERO)
+                .is_err()
+        );
+        assert_eq!(circle_scene, original_circle);
+        circle_scene
+            .resize_body(1, Vec2::new(0.5, 0.5), Vec2::ZERO)
+            .unwrap();
+        circle_scene.validate().unwrap();
+
+        let mut polygon_scene = original.clone();
+        polygon_scene.bodies[0].shape = Shape::Polygon {
+            vertices: vec![
+                Vec2::new(-0.01, -0.01),
+                Vec2::new(0.01, -0.01),
+                Vec2::new(0.01, 0.01),
+                Vec2::new(-0.01, 0.01),
+            ],
+        };
+        let original_polygon = polygon_scene.clone();
+        assert!(
+            polygon_scene
+                .resize_body(1, Vec2::new(0.1, 0.1), Vec2::ZERO)
+                .is_err()
+        );
+        assert_eq!(polygon_scene, original_polygon);
+
+        let mut overflowing = original.clone();
+        overflowing.joints[0].anchor_a.x = f32::MAX;
+        overflowing.tracers[0].local_anchor.x = f32::MAX;
+        let original_overflowing = overflowing.clone();
+        assert!(
+            overflowing
+                .resize_body(1, Vec2::new(2.0, 2.0), Vec2::ZERO)
+                .is_err()
+        );
+        assert_eq!(overflowing, original_overflowing);
     }
 
     #[test]
