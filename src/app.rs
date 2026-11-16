@@ -9,7 +9,7 @@ use crate::physics::{MouseDrag, Physics, SimulationClock};
 use crate::plotting::{self, PlotSession};
 use crate::renderer;
 use crate::scene_io;
-use crate::tools::{Endpoint, Tool, ToolState};
+use crate::tools::{Endpoint, ResizeHandle, Tool, ToolState};
 use crate::traces::{self, TraceSession};
 use crate::ui::{inspector, plot};
 use eframe::egui::{
@@ -31,6 +31,20 @@ struct SelectionDrag {
     start: Vec2,
     current: Vec2,
     dragged: bool,
+}
+
+#[derive(Clone, Copy)]
+enum ResizeInteraction {
+    Scale(ResizeHandle),
+    Rotate,
+}
+
+struct ResizeDrag {
+    body: ObjectId,
+    interaction: ResizeInteraction,
+    last_world: Vec2,
+    start_rotation: f32,
+    recorded: bool,
 }
 
 #[derive(Clone)]
@@ -61,6 +75,7 @@ pub struct SandboxApp {
     selected: Vec<ObjectId>,
     drag: Option<DragState>,
     selection_drag: Option<SelectionDrag>,
+    resize_drag: Option<ResizeDrag>,
     experiment: Option<Scene>,
     running: bool,
     speed: f32,
@@ -130,6 +145,7 @@ impl SandboxApp {
             selected: Vec::new(),
             drag: None,
             selection_drag: None,
+            resize_drag: None,
             experiment: None,
             running: false,
             speed: 1.0,
@@ -230,6 +246,7 @@ impl SandboxApp {
         self.selected.clear();
         self.drag = None;
         self.selection_drag = None;
+        self.resize_drag = None;
         self.experiment = None;
         self.running = false;
         self.clock.reset();
@@ -318,6 +335,7 @@ impl SandboxApp {
             self.running = false;
             self.drag = None;
             self.selection_drag = None;
+            self.resize_drag = None;
             self.physics.sync_scene(&mut self.scene, 1.0);
         } else {
             self.history.record(&self.scene);
@@ -328,6 +346,7 @@ impl SandboxApp {
                 self.tool_state.clear();
                 self.drag = None;
                 self.selection_drag = None;
+                self.resize_drag = None;
             }
             self.running = true;
         }
@@ -344,6 +363,7 @@ impl SandboxApp {
         self.running = false;
         self.drag = None;
         self.selection_drag = None;
+        self.resize_drag = None;
         self.selected.clear();
         self.tool_state.clear();
         self.clock.reset();
@@ -365,6 +385,7 @@ impl SandboxApp {
         self.running = false;
         self.drag = None;
         self.selection_drag = None;
+        self.resize_drag = None;
         let removed = self.physics.step(&mut self.scene, None);
         let time = self.clock.simulation_time + f64::from(crate::physics::FIXED_DT);
         plotting::record_plots(&mut self.plots, &self.physics, time);
@@ -386,6 +407,7 @@ impl SandboxApp {
         {
             self.drag = None;
             self.selection_drag = None;
+            self.resize_drag = None;
         }
         self.plots.retain(|id, _| self.scene.body(*id).is_some());
         self.traces
@@ -480,6 +502,7 @@ impl SandboxApp {
             self.tool_state.joint_first = None;
         }
         self.selection_drag = None;
+        self.resize_drag = None;
         self.selected.clear();
         self.rebuild_after_edit();
     }
@@ -500,6 +523,7 @@ impl SandboxApp {
             .scene
             .duplicate_bodies(&self.selected, Vec2::new(offset, 0.0));
         self.selection_drag = None;
+        self.resize_drag = None;
         self.rebuild_after_edit();
         traces::record_traces(
             &mut self.traces,
@@ -762,6 +786,7 @@ impl SandboxApp {
                 input.key_pressed(Key::O),
                 input.key_pressed(Key::N),
                 input.key_pressed(Key::T),
+                input.key_pressed(Key::R),
             )
         });
         if context.egui_wants_keyboard_input() {
@@ -774,6 +799,7 @@ impl SandboxApp {
             self.tool_state.clear();
             self.drag = None;
             self.selection_drag = None;
+            self.resize_drag = None;
             self.selected.clear();
         }
         if input.2 && self.tool == Tool::Polygon {
@@ -798,6 +824,8 @@ impl SandboxApp {
             Some(Tool::Spring)
         } else if input.17 {
             Some(Tool::Tracer)
+        } else if input.18 {
+            Some(Tool::Resize)
         } else {
             None
         };
@@ -805,6 +833,7 @@ impl SandboxApp {
             self.tool = tool;
             self.tool_state.clear();
             self.selection_drag = None;
+            self.resize_drag = None;
         }
         if input.11 && input.12 {
             if context.input(|input| input.modifiers.shift) {
@@ -939,6 +968,7 @@ impl SandboxApp {
                     self.tool_state.clear();
                     self.drag = None;
                     self.selection_drag = None;
+                    self.resize_drag = None;
                 }
             }
         });
@@ -985,6 +1015,7 @@ impl SandboxApp {
                 || result.delete_tracer.is_some()
                 || result.freeze_body.is_some()
             {
+                let resized_body = result.resize_body.map(|(id, _, _)| id);
                 let reset_body =
                     (self.selected.len() == 1)
                         .then(|| self.selected[0])
@@ -1013,6 +1044,12 @@ impl SandboxApp {
                     }
                     self.physics.freeze_body(id);
                 }
+                if let Some((id, scale, fixed)) = result.resize_body
+                    && let Err(error) = self.scene.resize_body(id, scale, fixed)
+                {
+                    self.status = error;
+                }
+                let reset_body = reset_body.or(resized_body);
                 self.rebuild_after_edit();
                 if let Some(body) = reset_body {
                     self.traces.retain(|id, _| {
@@ -1086,6 +1123,136 @@ impl SandboxApp {
         });
     }
 
+    fn resize_interaction_at(
+        &self,
+        viewport: Rect,
+        pointer: Pos2,
+    ) -> Option<(ObjectId, ResizeInteraction)> {
+        let id = (self.selected.len() == 1).then(|| self.selected[0])?;
+        let body = self.scene.body(id)?;
+        let (min, max) = body.shape.local_bounds();
+        let mut nearest = 10.0;
+        let mut interaction = None;
+        for handle in ResizeHandle::ALL {
+            let point = self
+                .camera
+                .world_to_screen(viewport, body.world_point(handle.local_position(min, max)));
+            let distance = point.distance(pointer);
+            if distance < nearest {
+                nearest = distance;
+                interaction = Some(ResizeInteraction::Scale(handle));
+            }
+        }
+        let rotation_point = renderer::resize_rotation_screen_position(viewport, self.camera, body);
+        if rotation_point.distance(pointer) < nearest {
+            interaction = Some(ResizeInteraction::Rotate);
+        }
+        interaction.map(|interaction| (id, interaction))
+    }
+
+    fn update_resize(&mut self, world: Vec2) {
+        let Some((id, interaction, last_world, recorded)) = self
+            .resize_drag
+            .as_ref()
+            .map(|drag| (drag.body, drag.interaction, drag.last_world, drag.recorded))
+        else {
+            return;
+        };
+        if self.running {
+            self.physics.sync_scene(&mut self.scene, 1.0);
+        }
+        match interaction {
+            ResizeInteraction::Scale(handle) => {
+                let Some(body) = self.scene.body(id) else {
+                    self.resize_drag = None;
+                    return;
+                };
+                let delta = (world - last_world).rotate(-body.rotation);
+                let (min, max) = body.shape.local_bounds();
+                let mut scale = handle.scale(min, max, delta);
+                if matches!(body.shape, Shape::Circle { .. }) {
+                    let factor = if scale.x == 1.0 { scale.y } else { scale.x };
+                    scale = Vec2::new(factor, factor);
+                }
+                let scale = match &body.shape {
+                    Shape::Circle { radius } => {
+                        let factor = if scale.x == 1.0 { scale.y } else { scale.x };
+                        let minimum = 0.005 / radius;
+                        Vec2::new(factor.max(minimum), factor.max(minimum))
+                    }
+                    Shape::Box { half_extents } => Vec2::new(
+                        scale.x.max(0.005 / half_extents.x),
+                        scale.y.max(0.005 / half_extents.y),
+                    ),
+                    Shape::Polygon { .. } => {
+                        Vec2::new(scale.x.max(0.000001), scale.y.max(0.000001))
+                    }
+                };
+                if (scale.x - 1.0).abs() < f32::EPSILON && (scale.y - 1.0).abs() < f32::EPSILON {
+                    return;
+                }
+                let fixed = handle.opposite().local_position(min, max);
+                let previous = self.scene.clone();
+                if let Err(error) = self.scene.resize_body(id, scale, fixed) {
+                    self.status = error;
+                    return;
+                }
+                if !recorded {
+                    self.history.record(&previous);
+                    self.dirty = true;
+                }
+                self.physics.rebuild(&self.scene);
+                if !recorded {
+                    self.traces.retain(|trace_id, _| {
+                        self.scene
+                            .tracers
+                            .iter()
+                            .any(|tracer| tracer.id == *trace_id && tracer.body != id)
+                    });
+                }
+            }
+            ResizeInteraction::Rotate => {
+                let Some(body) = self.scene.body(id) else {
+                    self.resize_drag = None;
+                    return;
+                };
+                let previous = (last_world - body.position)
+                    .y
+                    .atan2((last_world - body.position).x);
+                let current = (world - body.position).y.atan2((world - body.position).x);
+                let delta = (current - previous + std::f32::consts::PI)
+                    .rem_euclid(std::f32::consts::TAU)
+                    - std::f32::consts::PI;
+                if delta.abs() < f32::EPSILON {
+                    return;
+                }
+                if !recorded {
+                    self.record_edit();
+                }
+                self.scene.body_mut(id).unwrap().rotation += delta;
+                self.physics.rebuild(&self.scene);
+                if !recorded {
+                    self.traces.retain(|trace_id, _| {
+                        self.scene
+                            .tracers
+                            .iter()
+                            .any(|tracer| tracer.id == *trace_id && tracer.body != id)
+                    });
+                }
+            }
+        }
+        traces::record_traces(
+            &mut self.traces,
+            &self.scene,
+            &self.physics,
+            self.clock.simulation_time,
+        );
+        if let Some(drag) = self.resize_drag.as_mut() {
+            drag.last_world = world;
+            drag.recorded = true;
+        }
+    }
+
     fn show_canvas(&mut self, ui: &mut Ui) {
         let viewport = ui.available_rect_before_wrap();
         self.camera.fit_default_view(viewport);
@@ -1120,6 +1287,36 @@ impl SandboxApp {
             &self.tool_state
         };
         renderer::draw_tool_preview(&painter, viewport, self.camera, self.tool, preview_state);
+        if self.tool == Tool::Resize && self.selected.len() == 1 {
+            let body = self.scene.body(self.selected[0]);
+            if let Some(body) = body {
+                let (active_handle, rotating, angle_delta) =
+                    self.resize_drag
+                        .as_ref()
+                        .map_or((None, false, None), |drag| match drag.interaction {
+                            ResizeInteraction::Scale(handle) => (Some(handle), false, None),
+                            ResizeInteraction::Rotate => {
+                                let delta = (body.rotation - drag.start_rotation
+                                    + std::f32::consts::PI)
+                                    .rem_euclid(std::f32::consts::TAU)
+                                    - std::f32::consts::PI;
+                                (None, true, Some(delta.to_degrees()))
+                            }
+                        });
+                renderer::draw_resize_overlay(
+                    &painter,
+                    viewport,
+                    self.camera,
+                    body,
+                    renderer::ResizeOverlay {
+                        active_handle,
+                        rotating,
+                        angle_delta,
+                        font_size: self.font_size * 0.75,
+                    },
+                );
+            }
+        }
         renderer::draw_scale_indicator(
             &painter,
             viewport,
@@ -1168,6 +1365,9 @@ impl SandboxApp {
         if primary_released && self.tool == Tool::Select && self.selection_drag.is_some() {
             self.finish_selection_drag();
         }
+        if primary_released && self.tool == Tool::Resize {
+            self.resize_drag = None;
+        }
         let panning = response.dragged_by(PointerButton::Secondary);
         if panning {
             let delta = ui.ctx().input(|input| input.pointer.delta());
@@ -1211,6 +1411,7 @@ impl SandboxApp {
                 {
                     if let Some(id) = self.scene.hit_test(world) {
                         self.selection_drag = None;
+                        self.resize_drag = None;
                         let running = self.running;
                         let group =
                             if !running && self.selected.len() > 1 && self.selected.contains(&id) {
@@ -1291,6 +1492,33 @@ impl SandboxApp {
                         }
                     }
                     self.drag = None;
+                }
+            }
+            Tool::Resize => {
+                if response.is_pointer_button_down_on()
+                    && ui
+                        .ctx()
+                        .input(|input| input.pointer.button_pressed(PointerButton::Primary))
+                {
+                    if let Some((id, interaction)) = self.resize_interaction_at(viewport, pointer) {
+                        self.selected = vec![id];
+                        self.resize_drag = Some(ResizeDrag {
+                            body: id,
+                            interaction,
+                            last_world: world,
+                            start_rotation: self.scene.body(id).map_or(0.0, |body| body.rotation),
+                            recorded: false,
+                        });
+                    } else if let Some(id) = self.scene.hit_test(world) {
+                        self.selected = vec![id];
+                        self.resize_drag = None;
+                    } else {
+                        self.selected.clear();
+                        self.resize_drag = None;
+                    }
+                }
+                if response.dragged_by(PointerButton::Primary) {
+                    self.update_resize(world);
                 }
             }
             Tool::Tracer => {
@@ -1518,12 +1746,13 @@ impl SandboxApp {
                 ui.label("4. Undo and redo move through edits and paused simulation states.");
                 ui.label("5. Reset always returns to the original pre-simulation setup.");
                 ui.label("Drag empty space to select multiple objects. Drag a selected group while paused to move it together.");
+                ui.label("Use Resize (R) to drag side/corner handles or the outer rotation handle.");
                 ui.separator();
                 egui::Grid::new("shortcuts").num_columns(2).show(ui, |ui| {
                     for (key, action) in [
                         (
-                            "V / B / C / P / A / S / G / T",
-                            "Select / Box / Circle / Polygon / Axle / Spring / Glue / Tracer",
+                            "V / R / B / C / P / A / S / G / T",
+                            "Select / Resize / Box / Circle / Polygon / Axle / Spring / Glue / Tracer",
                         ),
                         ("Space", "Play or pause"),
                         ("Delete", "Delete selected objects"),

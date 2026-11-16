@@ -1,6 +1,6 @@
 use crate::model::{
     BodyType, JointKind, MAX_TRACER_DURATION, MAX_TRACER_STROKE_WIDTH, MIN_TRACER_DURATION,
-    MIN_TRACER_STROKE_WIDTH, ObjectId, Scene,
+    MIN_TRACER_STROKE_WIDTH, ObjectId, Scene, Vec2,
 };
 use eframe::egui::{Color32, ComboBox, DragValue, Grid, RichText, Ui};
 
@@ -14,6 +14,7 @@ pub struct InspectorResult {
     pub clear_trace: Option<ObjectId>,
     pub freeze_body: Option<ObjectId>,
     pub plot_body: Option<ObjectId>,
+    pub resize_body: Option<(ObjectId, Vec2, Vec2)>,
 }
 
 pub fn show(
@@ -146,6 +147,64 @@ pub fn show(
                     result.freeze_body = Some(body.id);
                 }
                 ui.end_row();
+                match &body.shape {
+                    crate::model::Shape::Circle { radius } => {
+                        let mut new_radius = *radius;
+                        ui.label("Radius");
+                        if ui
+                            .add(
+                                DragValue::new(&mut new_radius)
+                                    .speed(0.01)
+                                    .range(0.005..=10000.0)
+                                    .suffix(" m"),
+                            )
+                            .changed()
+                        {
+                            result.resize_body = Some((
+                                body.id,
+                                Vec2::new(new_radius / *radius, new_radius / *radius),
+                                Vec2::ZERO,
+                            ));
+                            result.changed = true;
+                        }
+                        ui.end_row();
+                    }
+                    _ => {
+                        let (min, max) = body.shape.local_bounds();
+                        let mut width = max.x - min.x;
+                        let mut height = max.y - min.y;
+                        ui.label("Width");
+                        if ui
+                            .add(
+                                DragValue::new(&mut width)
+                                    .speed(0.01)
+                                    .range(0.01..=10000.0)
+                                    .suffix(" m"),
+                            )
+                            .changed()
+                        {
+                            result.resize_body =
+                                Some((body.id, Vec2::new(width / (max.x - min.x), 1.0), Vec2::ZERO));
+                            result.changed = true;
+                        }
+                        ui.end_row();
+                        ui.label("Height");
+                        if ui
+                            .add(
+                                DragValue::new(&mut height)
+                                    .speed(0.01)
+                                    .range(0.01..=10000.0)
+                                    .suffix(" m"),
+                            )
+                            .changed()
+                        {
+                            result.resize_body =
+                                Some((body.id, Vec2::new(1.0, height / (max.y - min.y)), Vec2::ZERO));
+                            result.changed = true;
+                        }
+                        ui.end_row();
+                    }
+                }
                 ui.label("Mass");
                 let mut mass = body.mass();
                 if ui

@@ -3,7 +3,7 @@ use crate::model::{
     Body, DEFAULT_AXLE_MARKER_SIZE, DEFAULT_GLUE_MARKER_SIZE, JointKind, ObjectId, Scene, Shape,
     Vec2, triangulate_polygon,
 };
-use crate::tools::{Tool, ToolState};
+use crate::tools::{ResizeHandle, Tool, ToolState};
 use crate::traces::{TraceSession, faded_color};
 use eframe::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape as EguiShape, Stroke, pos2};
 use std::collections::HashMap;
@@ -173,6 +173,112 @@ pub fn draw_scene(
             radius,
             Stroke::new(1.5, Color32::from_rgb(25, 29, 34)),
         );
+    }
+}
+
+pub fn resize_rotation_screen_position(viewport: Rect, camera: Camera, body: &Body) -> Pos2 {
+    let (min, max) = body.shape.local_bounds();
+    let top = camera.world_to_screen(
+        viewport,
+        body.world_point(Vec2::new((min.x + max.x) * 0.5, max.y)),
+    );
+    pos2(top.x, top.y - 24.0)
+}
+
+pub struct ResizeOverlay {
+    pub active_handle: Option<ResizeHandle>,
+    pub rotating: bool,
+    pub angle_delta: Option<f32>,
+    pub font_size: f32,
+}
+
+pub fn draw_resize_overlay(
+    painter: &Painter,
+    viewport: Rect,
+    camera: Camera,
+    body: &Body,
+    overlay: ResizeOverlay,
+) {
+    let (min, max) = body.shape.local_bounds();
+    let local = [Vec2::new(min.x, max.y), max, Vec2::new(max.x, min.y), min];
+    let frame = local.map(|point| camera.world_to_screen(viewport, body.world_point(point)));
+    painter.add(EguiShape::closed_line(
+        frame.to_vec(),
+        Stroke::new(1.5, SELECTED),
+    ));
+    for handle in ResizeHandle::ALL {
+        let center =
+            camera.world_to_screen(viewport, body.world_point(handle.local_position(min, max)));
+        let color = if overlay.active_handle == Some(handle) {
+            SELECTED
+        } else {
+            Color32::WHITE
+        };
+        painter.circle_filled(center, 5.0, color);
+        painter.circle_stroke(center, 5.0, Stroke::new(1.5, PREVIEW));
+    }
+    let rotation_point = resize_rotation_screen_position(viewport, camera, body);
+    let top_center = camera.world_to_screen(
+        viewport,
+        body.world_point(Vec2::new((min.x + max.x) * 0.5, max.y)),
+    );
+    painter.line_segment([top_center, rotation_point], Stroke::new(1.0, PREVIEW));
+    painter.circle_filled(
+        rotation_point,
+        6.0,
+        if overlay.rotating { SELECTED } else { PREVIEW },
+    );
+    painter.circle_stroke(rotation_point, 6.0, Stroke::new(1.5, Color32::WHITE));
+    if let Some(delta) = overlay.angle_delta {
+        painter.text(
+            pos2(rotation_point.x, rotation_point.y - 12.0),
+            eframe::egui::Align2::CENTER_BOTTOM,
+            format!("{delta:+.1}°"),
+            eframe::egui::FontId::proportional(overlay.font_size),
+            SELECTED,
+        );
+    }
+
+    let font = eframe::egui::FontId::proportional(overlay.font_size);
+    match &body.shape {
+        Shape::Circle { radius } => {
+            let center = camera.world_to_screen(viewport, body.position);
+            painter.text(
+                pos2(center.x + 10.0, center.y - 10.0),
+                eframe::egui::Align2::LEFT_BOTTOM,
+                format!("R {:.3} m", radius),
+                font,
+                SELECTED,
+            );
+        }
+        _ => {
+            let bottom_left = frame[3] + eframe::egui::vec2(0.0, 16.0);
+            let bottom_right = frame[2] + eframe::egui::vec2(0.0, 16.0);
+            painter.line_segment([bottom_left, bottom_right], Stroke::new(1.0, SELECTED));
+            painter.text(
+                pos2(
+                    (bottom_left.x + bottom_right.x) * 0.5,
+                    (bottom_left.y + bottom_right.y) * 0.5 + 3.0,
+                ),
+                eframe::egui::Align2::CENTER_TOP,
+                format!("{:.3} m", max.x - min.x),
+                font.clone(),
+                SELECTED,
+            );
+            let bottom_right = frame[2] + eframe::egui::vec2(16.0, 0.0);
+            let top_right = frame[1] + eframe::egui::vec2(16.0, 0.0);
+            painter.line_segment([bottom_right, top_right], Stroke::new(1.0, SELECTED));
+            painter.text(
+                pos2(
+                    (bottom_right.x + top_right.x) * 0.5 + 3.0,
+                    (bottom_right.y + top_right.y) * 0.5,
+                ),
+                eframe::egui::Align2::LEFT_CENTER,
+                format!("{:.3} m", max.y - min.y),
+                font,
+                SELECTED,
+            );
+        }
     }
 }
 
