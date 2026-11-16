@@ -192,6 +192,26 @@ pub struct ResizeOverlay {
     pub font_size: f32,
 }
 
+fn resize_frame_screen_bounds(frame: &[Pos2; 4]) -> (f32, f32, f32, f32) {
+    let left = frame
+        .iter()
+        .map(|point| point.x)
+        .fold(f32::INFINITY, f32::min);
+    let right = frame
+        .iter()
+        .map(|point| point.x)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let top = frame
+        .iter()
+        .map(|point| point.y)
+        .fold(f32::INFINITY, f32::min);
+    let bottom = frame
+        .iter()
+        .map(|point| point.y)
+        .fold(f32::NEG_INFINITY, f32::max);
+    (left, right, top, bottom)
+}
+
 pub fn draw_resize_overlay(
     painter: &Painter,
     viewport: Rect,
@@ -229,13 +249,14 @@ pub fn draw_resize_overlay(
         if overlay.rotating { SELECTED } else { PREVIEW },
     );
     painter.circle_stroke(rotation_point, 6.0, Stroke::new(1.5, Color32::WHITE));
+    let guide_color = Color32::from_rgb(20, 25, 30);
     if let Some(delta) = overlay.angle_delta {
         painter.text(
             pos2(rotation_point.x, rotation_point.y - 12.0),
             eframe::egui::Align2::CENTER_BOTTOM,
             format!("{delta:+.1}°"),
             eframe::egui::FontId::proportional(overlay.font_size),
-            SELECTED,
+            guide_color,
         );
     }
 
@@ -248,35 +269,34 @@ pub fn draw_resize_overlay(
                 eframe::egui::Align2::LEFT_BOTTOM,
                 format!("R {:.3} m", radius),
                 font,
-                SELECTED,
+                guide_color,
             );
         }
         _ => {
-            let bottom_left = frame[3] + eframe::egui::vec2(0.0, 16.0);
-            let bottom_right = frame[2] + eframe::egui::vec2(0.0, 16.0);
-            painter.line_segment([bottom_left, bottom_right], Stroke::new(1.0, SELECTED));
+            let (left, right, top, bottom) = resize_frame_screen_bounds(&frame);
+            let width_y = bottom + 16.0;
+            painter.line_segment(
+                [pos2(left, width_y), pos2(right, width_y)],
+                Stroke::new(1.0, guide_color),
+            );
             painter.text(
-                pos2(
-                    (bottom_left.x + bottom_right.x) * 0.5,
-                    (bottom_left.y + bottom_right.y) * 0.5 + 3.0,
-                ),
+                pos2((left + right) * 0.5, width_y + 3.0),
                 eframe::egui::Align2::CENTER_TOP,
                 format!("{:.3} m", max.x - min.x),
                 font.clone(),
-                SELECTED,
+                guide_color,
             );
-            let bottom_right = frame[2] + eframe::egui::vec2(16.0, 0.0);
-            let top_right = frame[1] + eframe::egui::vec2(16.0, 0.0);
-            painter.line_segment([bottom_right, top_right], Stroke::new(1.0, SELECTED));
+            let height_x = right + 16.0;
+            painter.line_segment(
+                [pos2(height_x, top), pos2(height_x, bottom)],
+                Stroke::new(1.0, guide_color),
+            );
             painter.text(
-                pos2(
-                    (bottom_right.x + top_right.x) * 0.5 + 3.0,
-                    (bottom_right.y + top_right.y) * 0.5,
-                ),
+                pos2(height_x + 3.0, (top + bottom) * 0.5),
                 eframe::egui::Align2::LEFT_CENTER,
                 format!("{:.3} m", max.y - min.y),
                 font,
-                SELECTED,
+                guide_color,
             );
         }
     }
@@ -738,6 +758,35 @@ pub fn draw_rounded_canvas(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resize_guides_stay_outside_rotated_frame() {
+        let frame = [
+            pos2(10.0, 40.0),
+            pos2(80.0, 10.0),
+            pos2(120.0, 70.0),
+            pos2(50.0, 100.0),
+        ];
+        let (left, right, top, bottom) = resize_frame_screen_bounds(&frame);
+        assert_eq!(left, 10.0);
+        assert_eq!(right, 120.0);
+        assert_eq!(top, 10.0);
+        assert_eq!(bottom, 100.0);
+        assert!(
+            bottom + 16.0
+                > frame
+                    .iter()
+                    .map(|point| point.y)
+                    .fold(f32::NEG_INFINITY, f32::max)
+        );
+        assert!(
+            right + 16.0
+                > frame
+                    .iter()
+                    .map(|point| point.x)
+                    .fold(f32::NEG_INFINITY, f32::max)
+        );
+    }
 
     #[test]
     fn bottom_corner_masks_extend_beyond_canvas_edges() {

@@ -1312,7 +1312,7 @@ impl SandboxApp {
                         active_handle,
                         rotating,
                         angle_delta,
-                        font_size: self.font_size * 0.75,
+                        font_size: self.font_size,
                     },
                 );
             }
