@@ -1,7 +1,7 @@
 use crate::camera::Camera;
 use crate::model::{
-    Body, DEFAULT_AXLE_MARKER_SIZE, DEFAULT_GLUE_MARKER_SIZE, JointKind, ObjectId, Scene, Shape,
-    Vec2, triangulate_polygon,
+    Body, DEFAULT_AXLE_MARKER_SIZE, DEFAULT_GLUE_MARKER_SIZE, FLUID_PARTICLE_RADIUS, FluidRegion,
+    JointKind, ObjectId, Scene, Shape, Vec2, triangulate_polygon,
 };
 use crate::tools::{ResizeHandle, Tool, ToolState};
 use crate::traces::{TraceSession, faded_color};
@@ -49,6 +49,48 @@ pub struct TrailView<'a> {
     pub time: f64,
 }
 
+const FLUID_DISC_SEGMENTS: u32 = 8;
+
+fn fluid_mesh(viewport: Rect, camera: Camera, region: &FluidRegion) -> Mesh {
+    let color = Color32::from_rgba_unmultiplied(
+        region.color[0],
+        region.color[1],
+        region.color[2],
+        region.color[3],
+    );
+    let radius = FLUID_PARTICLE_RADIUS * camera.pixels_per_meter;
+    let mut mesh = Mesh::default();
+    for particle in &region.particles {
+        let center = camera.world_to_screen(viewport, particle.position);
+        if center.x + radius < viewport.left()
+            || center.x - radius > viewport.right()
+            || center.y + radius < viewport.top()
+            || center.y - radius > viewport.bottom()
+        {
+            continue;
+        }
+
+        let base = mesh.vertices.len() as u32;
+        mesh.colored_vertex(center, color);
+        for segment in 0..FLUID_DISC_SEGMENTS {
+            let angle = segment as f32 / FLUID_DISC_SEGMENTS as f32 * std::f32::consts::TAU;
+            let (sin, cos) = angle.sin_cos();
+            mesh.colored_vertex(
+                pos2(center.x + radius * cos, center.y + radius * sin),
+                color,
+            );
+        }
+        for segment in 0..FLUID_DISC_SEGMENTS {
+            mesh.add_triangle(
+                base,
+                base + 1 + segment,
+                base + 1 + (segment + 1) % FLUID_DISC_SEGMENTS,
+            );
+        }
+    }
+    mesh
+}
+
 pub fn draw_scene(
     painter: &Painter,
     viewport: Rect,
@@ -67,6 +109,15 @@ pub fn draw_scene(
             radius * camera.pixels_per_meter,
             Stroke::new(1.5, Color32::from_rgb(91, 73, 71)),
         );
+    }
+    for region in &scene.fluids {
+        if region.particles.is_empty() {
+            continue;
+        }
+        let mesh = fluid_mesh(viewport, camera, region);
+        if !mesh.indices.is_empty() {
+            painter.add(EguiShape::mesh(mesh));
+        }
     }
     for body in &scene.bodies {
         draw_body(painter, viewport, camera, body, selected.contains(&body.id));
@@ -343,6 +394,15 @@ pub fn draw_tool_preview(
                     rect,
                     3.0,
                     Color32::from_rgba_unmultiplied(125, 211, 192, 35),
+                    stroke,
+                    eframe::egui::StrokeKind::Inside,
+                );
+            }
+            Tool::Fluid => {
+                painter.rect(
+                    Rect::from_two_pos(a, b),
+                    0.0,
+                    Color32::from_rgba_unmultiplied(60, 140, 240, 60),
                     stroke,
                     eframe::egui::StrokeKind::Inside,
                 );
@@ -772,6 +832,35 @@ pub fn draw_rounded_canvas(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::FluidParticle;
+
+    #[test]
+    fn fluid_mesh_batches_discs_and_culls_offscreen_particles() {
+        let viewport = Rect::from_min_size(Pos2::ZERO, eframe::egui::vec2(800.0, 600.0));
+        let camera = Camera::default();
+        let diameter = 2.0 * FLUID_PARTICLE_RADIUS;
+        let mut region =
+            FluidRegion::from_rect(1, Vec2::ZERO, Vec2::new(diameter, diameter)).unwrap();
+        for position in [
+            Vec2::new(-100.0, 0.0),
+            Vec2::new(100.0, 0.0),
+            Vec2::new(0.0, -100.0),
+            Vec2::new(0.0, 100.0),
+        ] {
+            region.particles.push(FluidParticle {
+                position,
+                velocity: Vec2::ZERO,
+            });
+        }
+
+        let mesh = fluid_mesh(viewport, camera, &region);
+        assert_eq!(mesh.vertices.len(), 1 + FLUID_DISC_SEGMENTS as usize);
+        assert_eq!(mesh.indices.len(), 3 * FLUID_DISC_SEGMENTS as usize);
+        assert_eq!(
+            mesh.vertices[0].pos,
+            camera.world_to_screen(viewport, region.particles[0].position)
+        );
+    }
 
     #[test]
     fn resize_guides_rotate_and_stay_outside_body() {

@@ -9,6 +9,7 @@ pub struct InspectorResult {
     pub changed: bool,
     pub delete_joint: Option<ObjectId>,
     pub delete_tracer: Option<ObjectId>,
+    pub delete_fluid: Option<ObjectId>,
     pub clear_trace: Option<ObjectId>,
     pub freeze_body: Option<ObjectId>,
     pub plot_body: Option<ObjectId>,
@@ -296,6 +297,35 @@ pub fn show(
             scene.joints.len(),
             scene.tracers.len()
         ));
+        if !scene.fluids.is_empty() {
+            ui.add_space(12.0);
+            ui.separator();
+            ui.label(RichText::new("Fluid regions").strong());
+            for fluid in &mut scene.fluids {
+                ui.group(|ui| {
+                    result.changed |= ui.text_edit_singleline(&mut fluid.name).changed();
+                    ui.label(format!("{} particles", fluid.particles.len()));
+                    result.changed |= ui
+                        .add(
+                            DragValue::new(&mut fluid.density)
+                                .speed(10.0)
+                                .range(1.0..=20000.0)
+                                .prefix("Density ")
+                                .suffix(" kg/m²"),
+                        )
+                        .changed();
+                    ui.horizontal(|ui| {
+                        ui.label("Color");
+                        result.changed |= ui
+                            .color_edit_button_srgba_unmultiplied(&mut fluid.color)
+                            .changed();
+                    });
+                    if ui.button("Remove fluid").clicked() {
+                        result.delete_fluid = Some(fluid.id);
+                    }
+                });
+            }
+        }
     }
 
     if let Some(id) = selected_body {

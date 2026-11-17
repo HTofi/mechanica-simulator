@@ -6,6 +6,7 @@ pub enum Tool {
     Resize,
     Box,
     Circle,
+    Fluid,
     Polygon,
     Axle,
     Spring,
@@ -14,11 +15,12 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Select,
         Self::Resize,
         Self::Box,
         Self::Circle,
+        Self::Fluid,
         Self::Polygon,
         Self::Axle,
         Self::Spring,
@@ -32,6 +34,7 @@ impl Tool {
             Self::Resize => "Resize",
             Self::Box => "Box",
             Self::Circle => "Circle",
+            Self::Fluid => "Fluid",
             Self::Polygon => "Polygon",
             Self::Axle => "Axle",
             Self::Spring => "Spring",
@@ -46,6 +49,7 @@ impl Tool {
             Self::Resize => "⤢",
             Self::Box => "■",
             Self::Circle => "●",
+            Self::Fluid => "≈",
             Self::Polygon => "▲",
             Self::Axle => "⊙",
             Self::Spring => "∿",
@@ -60,6 +64,7 @@ impl Tool {
             Self::Resize => [120, 180, 255],
             Self::Box => [255, 145, 100],
             Self::Circle => [90, 210, 255],
+            Self::Fluid => [70, 160, 240],
             Self::Polygon => [190, 150, 255],
             Self::Axle => [255, 205, 80],
             Self::Spring => [90, 225, 190],
@@ -74,6 +79,7 @@ impl Tool {
             Self::Resize => "R",
             Self::Box => "B",
             Self::Circle => "C",
+            Self::Fluid => "F",
             Self::Polygon => "P",
             Self::Axle => "A",
             Self::Spring => "S",
@@ -92,6 +98,7 @@ impl Tool {
             }
             Self::Box => "Drag to draw a box. Hold Shift for a square.",
             Self::Circle => "Drag from the center to set the radius.",
+            Self::Fluid => "Drag to fill a rectangle with liquid particles.",
             Self::Polygon => {
                 "Click vertices; double-click or press Enter to finish a convex or concave polygon."
             }

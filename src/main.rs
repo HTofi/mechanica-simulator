@@ -53,6 +53,37 @@ fn run_benchmark() {
         "Relative cost (current defaults / stress settings): {:.2}×",
         current_ms / stress_ms
     );
+    fluid_benchmark_case("Coupled fluid stress", examples::fluid_stress());
+}
+
+fn fluid_benchmark_case(label: &str, mut scene: model::Scene) {
+    let mut physics = physics::Physics::new(&scene);
+    let particles = scene
+        .fluids
+        .iter()
+        .map(|fluid| fluid.particles.len())
+        .sum::<usize>();
+    let steps = 120;
+    let start = std::time::Instant::now();
+    for _ in 0..steps {
+        physics.step(&mut scene, None);
+    }
+    let elapsed = start.elapsed();
+    physics.sync_scene(&mut scene, 1.0);
+    assert!(
+        scene
+            .fluids
+            .iter()
+            .flat_map(|fluid| &fluid.particles)
+            .all(|particle| particle.position.is_finite() && particle.velocity.is_finite())
+    );
+    let milliseconds_per_step = elapsed.as_secs_f64() * 1000.0 / steps as f64;
+    println!(
+        "{label}: {} bodies, {particles} particles, {steps} fixed steps: {:.2} ms total, {milliseconds_per_step:.3} ms/step ({:.1} simulated seconds)",
+        scene.bodies.len(),
+        elapsed.as_secs_f64() * 1000.0,
+        steps as f64 * physics::FIXED_DT as f64,
+    );
 }
 
 fn benchmark_case(label: &str, mut scene: model::Scene) -> f64 {

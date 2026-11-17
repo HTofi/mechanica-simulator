@@ -394,6 +394,80 @@ pub struct CameraState {
     pub pixels_per_meter: f32,
 }
 
+pub const FLUID_PARTICLE_RADIUS: f32 = 0.08;
+pub const MAX_FLUID_PARTICLES_PER_REGION: usize = 5000;
+pub const MAX_FLUID_PARTICLES: usize = 20000;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct FluidParticle {
+    pub position: Vec2,
+    pub velocity: Vec2,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct FluidRegion {
+    pub id: ObjectId,
+    pub name: String,
+    pub density: f32,
+    pub color: [u8; 4],
+    pub particles: Vec<FluidParticle>,
+}
+
+impl FluidRegion {
+    pub fn from_rect(id: ObjectId, min: Vec2, max: Vec2) -> Result<Self, String> {
+        if !min.is_finite() || !max.is_finite() {
+            return Err("Fluid region bounds must be finite".into());
+        }
+        if min.x > max.x || min.y > max.y {
+            return Err("Fluid region bounds must not be reversed".into());
+        }
+
+        let spacing = 2.0 * FLUID_PARTICLE_RADIUS;
+        let width = max.x - min.x;
+        let height = max.y - min.y;
+        if !width.is_finite() || !height.is_finite() {
+            return Err("Fluid region dimensions must be finite".into());
+        }
+        if width < spacing || height < spacing {
+            return Err("Fluid region must fit at least one particle".into());
+        }
+
+        let columns = (width / spacing).floor() as usize;
+        let rows = (height / spacing).floor() as usize;
+        let particle_count = columns
+            .checked_mul(rows)
+            .ok_or_else(|| "Fluid region has too many particles".to_string())?;
+        if particle_count > MAX_FLUID_PARTICLES_PER_REGION {
+            return Err(format!(
+                "Fluid region cannot exceed {MAX_FLUID_PARTICLES_PER_REGION} particles"
+            ));
+        }
+
+        let first_x = min.x + (width - (columns - 1) as f32 * spacing) * 0.5;
+        let first_y = min.y + (height - (rows - 1) as f32 * spacing) * 0.5;
+        let mut particles = Vec::with_capacity(particle_count);
+        for row in 0..rows {
+            for column in 0..columns {
+                particles.push(FluidParticle {
+                    position: Vec2::new(
+                        first_x + column as f32 * spacing,
+                        first_y + row as f32 * spacing,
+                    ),
+                    velocity: Vec2::ZERO,
+                });
+            }
+        }
+
+        Ok(Self {
+            id,
+            name: "Fluid".into(),
+            density: 1000.0,
+            color: [60, 140, 240, 220],
+            particles,
+        })
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Scene {
     pub version: u32,
@@ -428,6 +502,8 @@ pub struct Scene {
     pub joints: Vec<Joint>,
     #[serde(default)]
     pub tracers: Vec<Tracer>,
+    #[serde(default)]
+    pub fluids: Vec<FluidRegion>,
 }
 
 fn default_sky_top() -> [u8; 4] {
@@ -495,6 +571,7 @@ impl Default for Scene {
             bodies: Vec::new(),
             joints: Vec::new(),
             tracers: Vec::new(),
+            fluids: Vec::new(),
         }
     }
 }
@@ -526,6 +603,7 @@ impl Scene {
             .map(|body| body.id)
             .chain(self.joints.iter().map(|joint| joint.id))
             .chain(self.tracers.iter().map(|tracer| tracer.id))
+            .chain(self.fluids.iter().map(|fluid| fluid.id))
             .max()
             .unwrap_or(0)
             + 1
@@ -854,6 +932,43 @@ impl Scene {
                 || !(MIN_TRACER_DURATION..=MAX_TRACER_DURATION).contains(&tracer.duration)
             {
                 return Err(format!("Tracer {} has an invalid duration", tracer.id));
+            }
+        }
+        let mut total_fluid_particles = 0_usize;
+        for (index, fluid) in self.fluids.iter().enumerate() {
+            if self.bodies.iter().any(|body| body.id == fluid.id)
+                || self.joints.iter().any(|joint| joint.id == fluid.id)
+                || self.tracers.iter().any(|tracer| tracer.id == fluid.id)
+                || self.fluids[..index]
+                    .iter()
+                    .any(|other| other.id == fluid.id)
+            {
+                return Err(format!("Duplicate object ID {}", fluid.id));
+            }
+            if !fluid.density.is_finite() || fluid.density <= 0.0 {
+                return Err(format!("Fluid {} must have positive density", fluid.id));
+            }
+            if fluid.particles.len() > MAX_FLUID_PARTICLES_PER_REGION {
+                return Err(format!(
+                    "Fluid {} exceeds {MAX_FLUID_PARTICLES_PER_REGION} particles",
+                    fluid.id
+                ));
+            }
+            if fluid
+                .particles
+                .iter()
+                .any(|particle| !particle.position.is_finite() || !particle.velocity.is_finite())
+            {
+                return Err(format!(
+                    "Fluid {} has a non-finite particle position or velocity",
+                    fluid.id
+                ));
+            }
+            total_fluid_particles = total_fluid_particles.saturating_add(fluid.particles.len());
+            if total_fluid_particles > MAX_FLUID_PARTICLES {
+                return Err(format!(
+                    "Scene cannot exceed {MAX_FLUID_PARTICLES} fluid particles"
+                ));
             }
         }
         Ok(())
@@ -2041,5 +2156,183 @@ mod tests {
             scene.tracers[0] = invalid;
             assert!(scene.validate().is_err());
         }
+    }
+
+    #[test]
+    fn fluid_region_from_rect_builds_a_centered_particle_grid() {
+        let region = FluidRegion::from_rect(7, Vec2::new(-1.0, 2.0), Vec2::new(-0.5, 2.4)).unwrap();
+        assert_eq!(region.id, 7);
+        assert_eq!(region.name, "Fluid");
+        assert_eq!(region.density, 1000.0);
+        assert_eq!(region.color, [60, 140, 240, 220]);
+        assert_eq!(region.particles.len(), 6);
+        let expected = [
+            Vec2::new(-0.91, 2.12),
+            Vec2::new(-0.75, 2.12),
+            Vec2::new(-0.59, 2.12),
+            Vec2::new(-0.91, 2.28),
+            Vec2::new(-0.75, 2.28),
+            Vec2::new(-0.59, 2.28),
+        ];
+        for (particle, expected_position) in region.particles.iter().zip(expected) {
+            assert_vec2_near(particle.position, expected_position);
+            assert_eq!(particle.velocity, Vec2::ZERO);
+        }
+    }
+
+    #[test]
+    fn fluid_region_from_rect_rejects_invalid_bounds_and_particle_overflow() {
+        let diameter = 2.0 * FLUID_PARTICLE_RADIUS;
+        let single = FluidRegion::from_rect(1, Vec2::ZERO, Vec2::new(diameter, diameter)).unwrap();
+        assert_eq!(single.particles.len(), 1);
+        assert_vec2_near(
+            single.particles[0].position,
+            Vec2::new(FLUID_PARTICLE_RADIUS, FLUID_PARTICLE_RADIUS),
+        );
+
+        for (min, max) in [
+            (Vec2::new(f32::NAN, 0.0), Vec2::new(1.0, 1.0)),
+            (Vec2::ZERO, Vec2::new(1.0, f32::INFINITY)),
+            (Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
+            (Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0)),
+            (Vec2::ZERO, Vec2::new(diameter * 0.5, 1.0)),
+            (Vec2::ZERO, Vec2::new(1.0, diameter * 0.5)),
+            (
+                Vec2::new(-f32::MAX, -f32::MAX),
+                Vec2::new(f32::MAX, f32::MAX),
+            ),
+        ] {
+            assert!(FluidRegion::from_rect(1, min, max).is_err());
+        }
+        assert!(FluidRegion::from_rect(1, Vec2::ZERO, Vec2::new(100.0, 100.0)).is_err());
+    }
+
+    #[test]
+    fn fluid_values_particle_caps_and_ids_are_validated() {
+        let mut scene = Scene::default();
+        scene
+            .bodies
+            .push(Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO));
+        scene.joints.push(Joint {
+            id: 2,
+            body_a: Some(1),
+            body_b: None,
+            anchor_a: Vec2::ZERO,
+            anchor_b: Vec2::ZERO,
+            kind: JointKind::Fixed,
+            color: default_joint_color(),
+            glue_marker_size: None,
+            axle_marker_size: None,
+        });
+        scene.tracers.push(Tracer {
+            id: 3,
+            body: 1,
+            local_anchor: Vec2::ZERO,
+            color: default_tracer_color(),
+            stroke_width: DEFAULT_TRACER_STROKE_WIDTH,
+            duration: DEFAULT_TRACER_DURATION,
+        });
+        let fluid = FluidRegion::from_rect(20, Vec2::ZERO, Vec2::new(1.0, 1.0)).unwrap();
+        scene.fluids.push(fluid.clone());
+        scene.validate().unwrap();
+        assert_eq!(scene.next_id(), 21);
+
+        for invalid in [
+            FluidRegion {
+                id: 1,
+                ..fluid.clone()
+            },
+            FluidRegion {
+                id: 2,
+                ..fluid.clone()
+            },
+            FluidRegion {
+                id: 3,
+                ..fluid.clone()
+            },
+            FluidRegion {
+                density: 0.0,
+                ..fluid.clone()
+            },
+            FluidRegion {
+                density: f32::NAN,
+                ..fluid.clone()
+            },
+            FluidRegion {
+                particles: vec![FluidParticle {
+                    position: Vec2::new(f32::NAN, 0.0),
+                    velocity: Vec2::ZERO,
+                }],
+                ..fluid.clone()
+            },
+            FluidRegion {
+                particles: vec![FluidParticle {
+                    position: Vec2::ZERO,
+                    velocity: Vec2::new(0.0, f32::INFINITY),
+                }],
+                ..fluid.clone()
+            },
+            FluidRegion {
+                particles: vec![
+                    FluidParticle {
+                        position: Vec2::ZERO,
+                        velocity: Vec2::ZERO,
+                    };
+                    MAX_FLUID_PARTICLES_PER_REGION + 1
+                ],
+                ..fluid.clone()
+            },
+        ] {
+            scene.fluids[0] = invalid;
+            assert!(scene.validate().is_err());
+        }
+        scene.fluids = vec![fluid.clone(), fluid];
+        assert!(scene.validate().is_err());
+    }
+
+    #[test]
+    fn scene_fluid_particle_cap_is_validated() {
+        let fluid_with_particles = |id, count| FluidRegion {
+            id,
+            name: "Fluid".into(),
+            density: 1000.0,
+            color: [60, 140, 240, 220],
+            particles: vec![
+                FluidParticle {
+                    position: Vec2::ZERO,
+                    velocity: Vec2::ZERO,
+                };
+                count
+            ],
+        };
+        let mut scene = Scene {
+            fluids: (1..=4)
+                .map(|id| fluid_with_particles(id, MAX_FLUID_PARTICLES_PER_REGION))
+                .collect(),
+            ..Scene::default()
+        };
+        scene.validate().unwrap();
+        scene.fluids.push(fluid_with_particles(5, 1));
+        assert!(scene.validate().is_err());
+    }
+
+    #[test]
+    fn fluid_scenes_default_for_legacy_files_and_round_trip() {
+        let legacy: Scene = serde_json::from_str(
+            r#"{"version":1,"name":"Legacy","gravity":{"x":0.0,"y":-9.81},"bodies":[]}"#,
+        )
+        .unwrap();
+        assert!(legacy.fluids.is_empty());
+        legacy.validate().unwrap();
+
+        let mut scene = Scene::default();
+        let mut fluid = FluidRegion::from_rect(9, Vec2::ZERO, Vec2::new(1.0, 0.5)).unwrap();
+        fluid.name = "Pool".into();
+        fluid.particles[0].velocity = Vec2::new(1.5, -2.0);
+        scene.fluids.push(fluid);
+        let json = serde_json::to_string(&scene).unwrap();
+        let recovered: Scene = serde_json::from_str(&json).unwrap();
+        assert_eq!(recovered, scene);
+        recovered.validate().unwrap();
     }
 }

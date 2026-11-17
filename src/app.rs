@@ -2,8 +2,8 @@ use crate::camera::Camera;
 use crate::commands::History;
 use crate::examples;
 use crate::model::{
-    Body, DEFAULT_TRACER_DURATION, DEFAULT_TRACER_STROKE_WIDTH, Joint, JointKind, ObjectId, Scene,
-    Shape, Tracer, Vec2, polygon_centroid, signed_area,
+    Body, DEFAULT_TRACER_DURATION, DEFAULT_TRACER_STROKE_WIDTH, FluidRegion, Joint, JointKind,
+    MAX_FLUID_PARTICLES, ObjectId, Scene, Shape, Tracer, Vec2, polygon_centroid, signed_area,
 };
 use crate::physics::{MouseDrag, Physics, SimulationClock};
 use crate::plotting::{self, PlotSession};
@@ -677,6 +677,36 @@ impl SandboxApp {
         self.tool = Tool::Select;
     }
 
+    fn finish_fluid(&mut self, start: Vec2, end: Vec2) {
+        let min = Vec2::new(start.x.min(end.x), start.y.min(end.y));
+        let max = Vec2::new(start.x.max(end.x), start.y.max(end.y));
+        let region = match FluidRegion::from_rect(self.scene.next_id(), min, max) {
+            Ok(region) => region,
+            Err(error) => {
+                self.status = error;
+                return;
+            }
+        };
+        let particle_total = self
+            .scene
+            .fluids
+            .iter()
+            .map(|fluid| fluid.particles.len())
+            .sum::<usize>()
+            .saturating_add(region.particles.len());
+        if particle_total > MAX_FLUID_PARTICLES {
+            self.status = format!("Scene cannot exceed {MAX_FLUID_PARTICLES} fluid particles");
+            return;
+        }
+        let particles = region.particles.len();
+        self.record_edit();
+        self.scene.fluids.push(region);
+        self.rebuild_after_edit();
+        self.tool_state.clear();
+        self.tool = Tool::Select;
+        self.status = format!("Created fluid with {particles} particles");
+    }
+
     fn finish_joint(&mut self, second: Endpoint) {
         let Some(first) = self.tool_state.joint_first.take() else {
             return;
@@ -797,6 +827,7 @@ impl SandboxApp {
                 input.key_pressed(Key::N),
                 input.key_pressed(Key::T),
                 input.key_pressed(Key::R),
+                input.key_pressed(Key::F),
             )
         });
         if context.egui_wants_keyboard_input() {
@@ -836,6 +867,8 @@ impl SandboxApp {
             Some(Tool::Tracer)
         } else if input.18 {
             Some(Tool::Resize)
+        } else if input.19 {
+            Some(Tool::Fluid)
         } else {
             None
         };
@@ -900,6 +933,7 @@ impl SandboxApp {
                         ("Pendulum", examples::pendulum()),
                         ("Motorized wheel", examples::motorized_wheel()),
                         ("Spring", examples::spring()),
+                        ("Fluid tank", examples::fluid_tank()),
                         ("Stress test — 500 bodies", examples::stress()),
                     ] {
                         if ui.button(name).clicked() {
@@ -1017,6 +1051,7 @@ impl SandboxApp {
             if result.changed
                 || result.delete_joint.is_some()
                 || result.delete_tracer.is_some()
+                || result.delete_fluid.is_some()
                 || result.freeze_body.is_some()
             {
                 let resized_body = result.resize_body.map(|(id, _, _)| id);
@@ -1040,6 +1075,9 @@ impl SandboxApp {
                 }
                 if let Some(id) = result.delete_tracer {
                     self.scene.tracers.retain(|tracer| tracer.id != id);
+                }
+                if let Some(id) = result.delete_fluid {
+                    self.scene.fluids.retain(|fluid| fluid.id != id);
                 }
                 if let Some(id) = result.freeze_body {
                     if let Some(body) = self.scene.body_mut(id) {
@@ -1438,7 +1476,7 @@ impl SandboxApp {
         }
 
         match self.tool {
-            Tool::Box | Tool::Circle => {
+            Tool::Box | Tool::Circle | Tool::Fluid => {
                 if response.drag_started_by(PointerButton::Primary) {
                     self.tool_state.start = Some(snapped);
                     self.tool_state.current = Some(snapped);
@@ -1449,8 +1487,12 @@ impl SandboxApp {
                 if response.drag_stopped_by(PointerButton::Primary)
                     && let Some(start) = self.tool_state.start
                 {
-                    let square = ui.ctx().input(|input| input.modifiers.shift);
-                    self.finish_drag_shape(start, snapped, square);
+                    if self.tool == Tool::Fluid {
+                        self.finish_fluid(start, snapped);
+                    } else {
+                        let square = ui.ctx().input(|input| input.modifiers.shift);
+                        self.finish_drag_shape(start, snapped, square);
+                    }
                 }
             }
             Tool::Select => {
@@ -1832,8 +1874,8 @@ impl SandboxApp {
                 egui::Grid::new("shortcuts").num_columns(2).show(ui, |ui| {
                     for (key, action) in [
                         (
-                            "V / R / B / C / P / A / S / G / T",
-                            "Select / Resize / Box / Circle / Polygon / Axle / Spring / Glue / Tracer",
+                            "V / R / B / C / P / A / S / G / T / F",
+                            "Select / Resize / Box / Circle / Polygon / Axle / Spring / Glue / Tracer / Fluid",
                         ),
                         ("Space", "Play or pause"),
                         ("Ctrl+click", "Add or remove an object from the selection"),
@@ -2376,6 +2418,28 @@ mod tests {
         click(&mut app, &context, Pos2::new(20.0, 20.0), true);
         assert_eq!(app.tool, Tool::Select);
         assert_eq!(app.selected, vec![2]);
+    }
+
+    #[test]
+    fn fluid_creation_and_particle_motion_follow_history_and_reset() {
+        let mut app = test_app(Vec::new());
+        app.tool = Tool::Fluid;
+        app.finish_fluid(Vec2::new(-2.0, 0.0), Vec2::new(-1.0, 1.0));
+
+        assert_eq!(app.tool, Tool::Select);
+        assert_eq!(app.scene.fluids.len(), 1);
+        assert!(!app.scene.fluids[0].particles.is_empty());
+        assert!(app.history.can_undo());
+        let original = app.scene.fluids[0].particles.clone();
+        app.undo();
+        assert!(app.scene.fluids.is_empty());
+        app.redo();
+        assert_eq!(app.scene.fluids[0].particles, original);
+
+        app.single_step();
+        assert_ne!(app.scene.fluids[0].particles, original);
+        app.reset();
+        assert_eq!(app.scene.fluids[0].particles, original);
     }
 
     fn click(app: &mut SandboxApp, context: &egui::Context, position: Pos2, ctrl: bool) {

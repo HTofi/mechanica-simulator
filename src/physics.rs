@@ -1,5 +1,12 @@
-use crate::model::{Body, BodyType, JointKind, ObjectId, Scene, Shape, Vec2};
+use crate::model::{
+    Body, BodyType, FLUID_PARTICLE_RADIUS, FluidParticle, JointKind, ObjectId, Scene, Shape, Vec2,
+};
 use rapier2d::prelude::*;
+use salva2d::integrations::rapier::{ColliderSampling, FluidsPipeline};
+use salva2d::math::Vector as SalvaVector;
+use salva2d::object::interaction_groups::InteractionGroups as SalvaInteractionGroups;
+use salva2d::object::{Boundary, Fluid, FluidHandle};
+use salva2d::sampling::shape_surface_ray_sample;
 use std::collections::{HashMap, HashSet};
 
 pub const FIXED_DT: f32 = 1.0 / 120.0;
@@ -89,9 +96,14 @@ fn bodies_fixed_to_static(scene: &Scene) -> HashSet<ObjectId> {
 pub struct Physics {
     pub world: PhysicsWorld,
     handles: HashMap<ObjectId, RigidBodyHandle>,
+    colliders: HashMap<ObjectId, ColliderHandle>,
     background: RigidBodyHandle,
     previous: HashMap<ObjectId, Pose>,
     current: HashMap<ObjectId, Pose>,
+    fluids: FluidsPipeline,
+    fluid_handles: HashMap<ObjectId, FluidHandle>,
+    fluid_previous: HashMap<ObjectId, Vec<Vec2>>,
+    fluid_current: HashMap<ObjectId, Vec<Vec2>>,
 }
 
 impl Physics {
@@ -106,9 +118,14 @@ impl Physics {
         let mut physics = Self {
             world,
             handles: HashMap::new(),
+            colliders: HashMap::new(),
             background,
             previous: HashMap::new(),
             current: HashMap::new(),
+            fluids: FluidsPipeline::new(FLUID_PARTICLE_RADIUS, 2.0),
+            fluid_handles: HashMap::new(),
+            fluid_previous: HashMap::new(),
+            fluid_current: HashMap::new(),
         };
         physics.rebuild(scene);
         physics
@@ -120,8 +137,14 @@ impl Physics {
         Self::configure_world(&mut self.world);
         self.background = self.world.insert_body(RigidBodyBuilder::fixed());
         self.handles.clear();
+        self.colliders.clear();
         self.previous.clear();
         self.current.clear();
+        self.fluids = FluidsPipeline::new(FLUID_PARTICLE_RADIUS, 2.0);
+        self.fluid_handles.clear();
+        self.fluid_previous.clear();
+        self.fluid_current.clear();
+        let couple_fluids = !scene.fluids.is_empty();
 
         let fixed = bodies_fixed_to_static(scene);
         let spring_bodies: HashSet<_> = scene
@@ -152,14 +175,61 @@ impl Physics {
             let Some(collider) = collider(body) else {
                 continue;
             };
-            let (handle, _) = self.world.insert(rigid_body, collider);
+            let sampling = couple_fluids.then(|| {
+                if body.body_type == BodyType::Static || fixed.contains(&body.id) {
+                    ColliderSampling::DynamicContactSampling
+                } else {
+                    ColliderSampling::StaticSampling(
+                        shape_surface_ray_sample(collider.shape(), FLUID_PARTICLE_RADIUS)
+                            .unwrap_or_default(),
+                    )
+                }
+            });
+            let (handle, collider_handle) = self.world.insert(rigid_body, collider);
             self.handles.insert(body.id, handle);
+            self.colliders.insert(body.id, collider_handle);
+            if let Some(sampling) = sampling {
+                let boundary = self
+                    .fluids
+                    .liquid_world
+                    .add_boundary(Boundary::new(Vec::new(), SalvaInteractionGroups::all()));
+                self.fluids
+                    .coupling
+                    .register_coupling(boundary, collider_handle, sampling);
+            }
             let pose = Pose {
                 position: body.position,
                 rotation: body.rotation,
             };
             self.previous.insert(body.id, pose);
             self.current.insert(body.id, pose);
+        }
+        for region in &scene.fluids {
+            let positions = region
+                .particles
+                .iter()
+                .map(|particle| SalvaVector::new(particle.position.x, particle.position.y))
+                .collect();
+            let mut fluid = Fluid::new(
+                positions,
+                FLUID_PARTICLE_RADIUS,
+                region.density,
+                SalvaInteractionGroups::all(),
+            );
+            fluid.velocities = region
+                .particles
+                .iter()
+                .map(|particle| SalvaVector::new(particle.velocity.x, particle.velocity.y))
+                .collect();
+            let handle = self.fluids.liquid_world.add_fluid(fluid);
+            self.fluid_handles.insert(region.id, handle);
+            let positions = region
+                .particles
+                .iter()
+                .map(|particle| particle.position)
+                .collect::<Vec<_>>();
+            self.fluid_previous.insert(region.id, positions.clone());
+            self.fluid_current.insert(region.id, positions);
         }
 
         for joint in &scene.joints {
@@ -207,6 +277,7 @@ impl Physics {
 
     pub fn step(&mut self, scene: &mut Scene, mouse_drag: Option<MouseDrag>) -> usize {
         self.previous.clone_from(&self.current);
+        self.fluid_previous.clone_from(&self.fluid_current);
         self.world.gravity = vector(scene.gravity);
         self.world.integration_parameters.num_solver_iterations = 1;
         self.world.integration_parameters.length_unit = scene.length_unit;
@@ -228,6 +299,14 @@ impl Physics {
         for _ in 0..scene.substeps {
             self.apply_forces(scene, mouse_drag);
             self.world.step();
+            if !self.fluid_handles.is_empty() {
+                self.fluids.step(
+                    &self.world.gravity,
+                    self.world.integration_parameters.dt,
+                    &self.world.colliders,
+                    &mut self.world.bodies,
+                );
+            }
         }
         for (id, handle) in &self.handles {
             if let Some(body) = self.world.bodies.get(*handle) {
@@ -240,6 +319,7 @@ impl Physics {
                 );
             }
         }
+        self.capture_fluid_positions();
         self.cull_outside_kill_radius(scene)
     }
 
@@ -257,6 +337,11 @@ impl Physics {
             })
             .collect();
         for id in &removed {
+            if let Some(collider) = self.colliders.remove(id)
+                && let Some(boundary) = self.fluids.coupling.unregister_coupling(collider)
+            {
+                self.fluids.liquid_world.remove_boundary(boundary);
+            }
             if let Some(handle) = self.handles.remove(id) {
                 self.world.remove_body(handle);
             }
@@ -273,7 +358,108 @@ impl Physics {
                 .tracers
                 .retain(|tracer| !removed.contains(&tracer.body));
         }
-        removed.len()
+
+        let mut removed_particles = 0;
+        let mut empty_regions = Vec::new();
+        for (id, handle) in &self.fluid_handles {
+            let Some(fluid) = self.fluids.liquid_world.fluids_mut().get_mut(*handle) else {
+                continue;
+            };
+            for index in 0..fluid.positions.len() {
+                let position = salva_vec2(fluid.positions[index]);
+                if !position.is_finite() || position.length_squared() > radius_squared {
+                    fluid.delete_particle_at_next_timestep(index);
+                    removed_particles += 1;
+                }
+            }
+            if fluid
+                .deleted_particles_mask()
+                .iter()
+                .all(|deleted| *deleted)
+            {
+                empty_regions.push(*id);
+            }
+        }
+        for id in &empty_regions {
+            if let Some(handle) = self.fluid_handles.remove(id) {
+                self.fluids.liquid_world.remove_fluid(handle);
+            }
+            self.fluid_previous.remove(id);
+            self.fluid_current.remove(id);
+        }
+        scene
+            .fluids
+            .retain(|region| !empty_regions.contains(&region.id));
+        self.capture_fluid_positions();
+        for (id, current) in &self.fluid_current {
+            if self
+                .fluid_previous
+                .get(id)
+                .is_some_and(|previous| previous.len() != current.len())
+            {
+                self.fluid_previous.insert(*id, current.clone());
+            }
+        }
+        self.sync_fluids(scene, 1.0);
+        removed.len() + removed_particles
+    }
+
+    fn capture_fluid_positions(&mut self) {
+        for (id, handle) in &self.fluid_handles {
+            let Some(fluid) = self.fluids.liquid_world.fluids().get(*handle) else {
+                continue;
+            };
+            let positions = fluid
+                .positions
+                .iter()
+                .zip(fluid.deleted_particles_mask())
+                .filter(|(_, deleted)| !**deleted)
+                .map(|(position, _)| salva_vec2(*position))
+                .collect();
+            self.fluid_current.insert(*id, positions);
+        }
+    }
+
+    fn sync_fluids(&self, scene: &mut Scene, interpolation: f32) {
+        for region in &mut scene.fluids {
+            let (Some(handle), Some(current)) = (
+                self.fluid_handles.get(&region.id),
+                self.fluid_current.get(&region.id),
+            ) else {
+                continue;
+            };
+            let Some(fluid) = self.fluids.liquid_world.fluids().get(*handle) else {
+                continue;
+            };
+            region
+                .particles
+                .resize_with(current.len(), || FluidParticle {
+                    position: Vec2::ZERO,
+                    velocity: Vec2::ZERO,
+                });
+            let mut runtime_index = 0;
+            for (index, particle) in region.particles.iter_mut().enumerate() {
+                while fluid
+                    .deleted_particles_mask()
+                    .get(runtime_index)
+                    .is_some_and(|deleted| *deleted)
+                {
+                    runtime_index += 1;
+                }
+                if runtime_index >= fluid.positions.len() {
+                    break;
+                }
+                let previous = self
+                    .fluid_previous
+                    .get(&region.id)
+                    .and_then(|positions| positions.get(index))
+                    .copied()
+                    .unwrap_or(current[index]);
+                particle.position = lerp_vec(previous, current[index], interpolation);
+                particle.velocity = salva_vec2(fluid.velocities[runtime_index]);
+                runtime_index += 1;
+            }
+        }
     }
 
     pub fn sync_scene(&self, scene: &mut Scene, interpolation: f32) {
@@ -291,6 +477,7 @@ impl Physics {
                 body.angular_velocity = rigid_body.angvel();
             }
         }
+        self.sync_fluids(scene, interpolation);
     }
 
     pub fn rigid_body(&self, id: ObjectId) -> Option<&RigidBody> {
@@ -431,6 +618,10 @@ fn vector(value: Vec2) -> Vector {
 }
 
 fn vec2(value: Vector) -> Vec2 {
+    Vec2::new(value.x, value.y)
+}
+
+fn salva_vec2(value: SalvaVector<f32>) -> Vec2 {
     Vec2::new(value.x, value.y)
 }
 
@@ -971,6 +1162,92 @@ mod tests {
             max_angular_speed < 30.0,
             "maximum angular speed was {max_angular_speed}"
         );
+    }
+
+    #[test]
+    fn fluid_tank_contains_particles_and_couples_dynamic_bodies() {
+        let mut scene = crate::examples::fluid_tank();
+        let mut dry_scene = scene.clone();
+        dry_scene.fluids.clear();
+        let initial_static: Vec<_> = scene.bodies[..3].iter().map(|body| body.position).collect();
+        let mut physics = Physics::new(&scene);
+        let mut dry_physics = Physics::new(&dry_scene);
+
+        for _ in 0..120 {
+            physics.step(&mut scene, None);
+            dry_physics.step(&mut dry_scene, None);
+        }
+        physics.sync_scene(&mut scene, 1.0);
+        dry_physics.sync_scene(&mut dry_scene, 1.0);
+
+        for (index, expected) in initial_static.into_iter().enumerate() {
+            assert_eq!(
+                physics
+                    .rigid_body(scene.bodies[index].id)
+                    .unwrap()
+                    .translation(),
+                vector(expected)
+            );
+        }
+        assert!(
+            scene
+                .fluids
+                .iter()
+                .flat_map(|fluid| &fluid.particles)
+                .all(|particle| {
+                    particle.position.is_finite()
+                        && particle.velocity.is_finite()
+                        && particle.position.x.abs() < 2.8
+                        && particle.position.y > 0.0
+                })
+        );
+        assert!(
+            scene
+                .body(4)
+                .unwrap()
+                .position
+                .distance(dry_scene.body(4).unwrap().position)
+                > 0.05,
+            "fluid coupling did not change the dynamic body's trajectory"
+        );
+    }
+
+    #[test]
+    fn fluid_rebuild_preserves_particle_state() {
+        let mut scene = crate::examples::fluid_tank();
+        let mut physics = Physics::new(&scene);
+        for _ in 0..10 {
+            physics.step(&mut scene, None);
+        }
+        physics.sync_scene(&mut scene, 1.0);
+        let snapshot = scene.clone();
+
+        physics.rebuild(&snapshot);
+        let mut restored = snapshot.clone();
+        physics.sync_scene(&mut restored, 1.0);
+        assert_eq!(restored.fluids, snapshot.fluids);
+    }
+
+    #[test]
+    fn kill_radius_removes_fluid_particles_and_empty_regions() {
+        let mut scene = Scene {
+            kill_radius: Some(1.0),
+            ..Scene::default()
+        };
+        let mut region =
+            crate::model::FluidRegion::from_rect(1, Vec2::new(10.0, 0.0), Vec2::new(10.2, 0.2))
+                .unwrap();
+        region.particles[0].velocity = Vec2::new(1.0, 2.0);
+        scene.fluids.push(region);
+        let mut physics = Physics::new(&scene);
+
+        let removed = physics.step(&mut scene, None);
+        physics.sync_scene(&mut scene, 1.0);
+
+        assert_eq!(removed, 1);
+        assert!(scene.fluids.is_empty());
+        assert!(physics.fluid_handles.is_empty());
+        assert!(physics.fluid_current.is_empty());
     }
 
     #[test]

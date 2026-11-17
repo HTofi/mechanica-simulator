@@ -1,4 +1,4 @@
-use crate::model::{Body, BodyType, Joint, JointKind, Scene, Shape, Vec2};
+use crate::model::{Body, BodyType, FluidRegion, Joint, JointKind, Scene, Shape, Vec2};
 
 pub fn blank() -> Scene {
     let mut scene = Scene::default();
@@ -187,6 +187,77 @@ pub fn spring() -> Scene {
     scene
 }
 
+pub fn fluid_tank() -> Scene {
+    fluid_tank_scene("Fluid Tank", 5.0, 2.4, 2.2, 2)
+}
+
+pub fn fluid_stress() -> Scene {
+    fluid_tank_scene("Fluid Stress Test", 8.0, 6.0, 5.6, 12)
+}
+
+fn fluid_tank_scene(
+    name: &str,
+    width: f32,
+    wall_height: f32,
+    fluid_top: f32,
+    dynamic_count: usize,
+) -> Scene {
+    let mut scene = named(name);
+    let mut bottom = Body::new(
+        scene.next_id(),
+        Shape::Box {
+            half_extents: Vec2::new(width * 0.5, 0.15),
+        },
+        Vec2::new(0.0, 0.15),
+    );
+    bottom.name = "Tank bottom".into();
+    bottom.body_type = BodyType::Static;
+    bottom.color = [93, 206, 82, 255];
+    scene.bodies.push(bottom);
+    for side in [-1.0, 1.0] {
+        let mut wall = Body::new(
+            scene.next_id(),
+            Shape::Box {
+                half_extents: Vec2::new(0.15, wall_height * 0.5),
+            },
+            Vec2::new(side * (width * 0.5 - 0.15), 0.3 + wall_height * 0.5),
+        );
+        wall.name = "Tank wall".into();
+        wall.body_type = BodyType::Static;
+        wall.color = [93, 206, 82, 255];
+        scene.bodies.push(wall);
+    }
+    for index in 0..dynamic_count {
+        let x = (index as f32 - (dynamic_count - 1) as f32 * 0.5) * 0.55;
+        let mut body = Body::new(
+            scene.next_id(),
+            if index % 2 == 0 {
+                Shape::Box {
+                    half_extents: Vec2::new(0.22, 0.22),
+                }
+            } else {
+                Shape::Circle { radius: 0.24 }
+            },
+            Vec2::new(x, fluid_top + 0.5 + (index % 2) as f32 * 0.3),
+        );
+        body.color = if index % 2 == 0 {
+            [224, 122, 95, 255]
+        } else {
+            [240, 190, 80, 255]
+        };
+        scene.bodies.push(body);
+    }
+    let mut fluid = FluidRegion::from_rect(
+        scene.next_id(),
+        Vec2::new(-width * 0.5 + 0.4, 0.5),
+        Vec2::new(width * 0.5 - 0.4, fluid_top),
+    )
+    .unwrap();
+    fluid.name = "Water".into();
+    scene.fluids.push(fluid);
+    scene
+}
+
 pub fn stress() -> Scene {
     let mut scene = named("Stress Test — 500 Bodies");
     scene.solver_iterations = 4;
@@ -251,6 +322,8 @@ mod tests {
             pendulum(),
             motorized_wheel(),
             spring(),
+            fluid_tank(),
+            fluid_stress(),
             stress(),
         ] {
             scene.validate().unwrap();
