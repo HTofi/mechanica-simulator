@@ -49,16 +49,10 @@ pub struct TrailView<'a> {
     pub time: f64,
 }
 
-const FLUID_ISO_LEVEL: f32 = 0.5;
+const FLUID_ISO_LEVEL: f32 = 0.35;
 
-fn append_fluid_contour(
-    mesh: &mut Mesh,
-    points: [Pos2; 3],
-    values: [f32; 3],
-    colors: [Color32; 3],
-) {
+fn append_fluid_contour(mesh: &mut Mesh, points: [Pos2; 3], values: [f32; 3], color: Color32) {
     let mut polygon = [Pos2::ZERO; 4];
-    let mut polygon_colors = [Color32::TRANSPARENT; 4];
     let mut count = 0;
     for edge in 0..3 {
         let next = (edge + 1) % 3;
@@ -66,23 +60,11 @@ fn append_fluid_contour(
         let next_inside = values[next] >= FLUID_ISO_LEVEL;
         if inside {
             polygon[count] = points[edge];
-            polygon_colors[count] = colors[edge];
             count += 1;
         }
         if inside != next_inside {
             let amount = (FLUID_ISO_LEVEL - values[edge]) / (values[next] - values[edge]);
             polygon[count] = points[edge] + (points[next] - points[edge]) * amount;
-            let edge_color = if values[edge] <= f32::EPSILON {
-                colors[next]
-            } else {
-                colors[edge]
-            };
-            let next_color = if values[next] <= f32::EPSILON {
-                colors[edge]
-            } else {
-                colors[next]
-            };
-            polygon_colors[count] = mix_color(edge_color, next_color, amount);
             count += 1;
         }
     }
@@ -90,8 +72,8 @@ fn append_fluid_contour(
         return;
     }
     let base = mesh.vertices.len() as u32;
-    for index in 0..count {
-        mesh.colored_vertex(polygon[index], polygon_colors[index]);
+    for point in &polygon[..count] {
+        mesh.colored_vertex(*point, color);
     }
     for index in 1..count as u32 - 1 {
         mesh.add_triangle(base, base + index, base + index + 1);
@@ -105,16 +87,16 @@ fn fluid_mesh(viewport: Rect, camera: Camera, regions: &[FluidRegion]) -> Mesh {
     }
     let particle_radius = (FLUID_PARTICLE_RADIUS * camera.pixels_per_meter).max(0.25);
     let cell_size = (particle_radius * 0.5).max(2.5);
-    let kernel_radius = (particle_radius * 2.0).max(cell_size * 2.0);
+    let kernel_radius = (particle_radius * 4.0).max(cell_size * 2.0);
     let min_x = viewport.left() - kernel_radius;
     let min_y = viewport.top() - kernel_radius;
     let columns = ((viewport.width() + 2.0 * kernel_radius) / cell_size).ceil() as usize + 1;
     let rows = ((viewport.height() + 2.0 * kernel_radius) / cell_size).ceil() as usize + 1;
     let mut field = vec![0.0_f32; columns * rows];
-    let mut color_field = vec![[0.0_f32; 4]; columns * rows];
+    let mut dominant_field = vec![(0_usize, f32::NEG_INFINITY); columns * rows];
     let kernel_squared = kernel_radius * kernel_radius;
 
-    for region in regions {
+    for (region_index, region) in regions.iter().enumerate() {
         for particle in &region.particles {
             let center = camera.world_to_screen(viewport, particle.position);
             if !center.x.is_finite()
@@ -139,8 +121,8 @@ fn fluid_mesh(viewport: Rect, camera: Camera, regions: &[FluidRegion]) -> Mesh {
                         let influence = (1.0 - distance_squared / kernel_squared).powi(3);
                         let index = row as usize * columns + column as usize;
                         field[index] += influence;
-                        for (target, source) in color_field[index].iter_mut().zip(region.color) {
-                            *target += source as f32 * influence;
+                        if influence > dominant_field[index].1 {
+                            dominant_field[index] = (region_index, influence);
                         }
                     }
                 }
@@ -148,25 +130,13 @@ fn fluid_mesh(viewport: Rect, camera: Camera, regions: &[FluidRegion]) -> Mesh {
         }
     }
 
-    let color_at = |index: usize| {
-        if let [region] = regions {
-            return Color32::from_rgba_unmultiplied(
-                region.color[0],
-                region.color[1],
-                region.color[2],
-                region.color[3],
-            );
-        }
-        let density = field[index];
-        if density <= f32::EPSILON {
-            return Color32::TRANSPARENT;
-        }
-        let channel = |channel: usize| {
-            (color_field[index][channel] / density)
-                .round()
-                .clamp(0.0, 255.0) as u8
-        };
-        Color32::from_rgba_unmultiplied(channel(0), channel(1), channel(2), channel(3))
+    let dominant_color = |indices: [usize; 3]| {
+        let corner = indices
+            .into_iter()
+            .max_by(|a, b| field[*a].total_cmp(&field[*b]))
+            .unwrap();
+        let color = regions[dominant_field[corner].0].color;
+        Color32::from_rgba_unmultiplied(color[0], color[1], color[2], color[3])
     };
     for row in 0..rows - 1 {
         for column in 0..columns - 1 {
@@ -183,12 +153,6 @@ fn fluid_mesh(viewport: Rect, camera: Camera, regions: &[FluidRegion]) -> Mesh {
             if values.iter().all(|value| *value < FLUID_ISO_LEVEL) {
                 continue;
             }
-            let colors = [
-                color_at(top_left),
-                color_at(top_right),
-                color_at(bottom_right),
-                color_at(bottom_left),
-            ];
             let x = min_x + column as f32 * cell_size;
             let y = min_y + row as f32 * cell_size;
             let points = [
@@ -201,13 +165,13 @@ fn fluid_mesh(viewport: Rect, camera: Camera, regions: &[FluidRegion]) -> Mesh {
                 &mut mesh,
                 [points[0], points[1], points[2]],
                 [values[0], values[1], values[2]],
-                [colors[0], colors[1], colors[2]],
+                dominant_color([top_left, top_right, bottom_right]),
             );
             append_fluid_contour(
                 &mut mesh,
                 [points[0], points[2], points[3]],
                 [values[0], values[2], values[3]],
-                [colors[0], colors[2], colors[3]],
+                dominant_color([top_left, bottom_right, bottom_left]),
             );
         }
     }
@@ -1018,7 +982,7 @@ mod tests {
     }
 
     #[test]
-    fn fluid_regions_share_a_surface_and_blend_colors() {
+    fn fluid_regions_share_a_surface_with_sharp_colors() {
         let viewport = Rect::from_min_size(Pos2::ZERO, eframe::egui::vec2(800.0, 600.0));
         let camera = Camera::default();
         let diameter = 2.0 * FLUID_PARTICLE_RADIUS;
@@ -1028,14 +992,55 @@ mod tests {
         let mut second =
             FluidRegion::from_rect(2, Vec2::ZERO, Vec2::new(diameter, diameter)).unwrap();
         second.color = [0, 0, 255, 255];
-        second.particles[0].position.x += diameter * 0.5;
+        second.particles[0].position.x += diameter * 2.5;
+        let midpoint = camera.world_to_screen(
+            viewport,
+            (first.particles[0].position + second.particles[0].position) * 0.5,
+        );
 
         let mesh = fluid_mesh(viewport, camera, &[first, second]);
         assert!(!mesh.indices.is_empty());
         assert!(
             mesh.vertices
                 .iter()
-                .any(|vertex| { vertex.color != Color32::RED && vertex.color != Color32::BLUE })
+                .any(|vertex| vertex.pos.distance(midpoint) < 10.0),
+            "no surface near the fluid interface"
+        );
+        assert!(
+            mesh.vertices
+                .iter()
+                .any(|vertex| vertex.color == Color32::RED)
+        );
+        assert!(
+            mesh.vertices
+                .iter()
+                .any(|vertex| vertex.color == Color32::BLUE)
+        );
+        let (triangles, _) = mesh.indices.as_chunks::<3>();
+        for triangle in triangles {
+            let first = mesh.vertices[triangle[0] as usize].color;
+            assert!(
+                triangle
+                    .iter()
+                    .all(|index| mesh.vertices[*index as usize].color == first)
+            );
+        }
+    }
+
+    #[test]
+    fn fluid_surface_reaches_beyond_particle_discs() {
+        let viewport = Rect::from_min_size(Pos2::ZERO, eframe::egui::vec2(800.0, 600.0));
+        let camera = Camera::default();
+        let diameter = 2.0 * FLUID_PARTICLE_RADIUS;
+        let region = FluidRegion::from_rect(1, Vec2::ZERO, Vec2::new(diameter, diameter)).unwrap();
+        let center = camera.world_to_screen(viewport, region.particles[0].position);
+        let radius = FLUID_PARTICLE_RADIUS * camera.pixels_per_meter;
+
+        let mesh = fluid_mesh(viewport, camera, std::slice::from_ref(&region));
+        assert!(
+            mesh.vertices
+                .iter()
+                .any(|vertex| vertex.pos.distance(center) > 2.0 * radius)
         );
     }
 
@@ -1046,14 +1051,14 @@ mod tests {
             &mut mesh,
             [pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(0.0, 10.0)],
             [1.0, 0.0, 0.0],
-            [Color32::WHITE; 3],
+            Color32::WHITE,
         );
 
         assert_eq!(mesh.indices, vec![0, 1, 2]);
         assert_eq!(mesh.vertices.len(), 3);
         assert_eq!(mesh.vertices[0].pos, pos2(0.0, 0.0));
-        assert_eq!(mesh.vertices[1].pos, pos2(5.0, 0.0));
-        assert_eq!(mesh.vertices[2].pos, pos2(0.0, 5.0));
+        assert_eq!(mesh.vertices[1].pos, pos2(6.5, 0.0));
+        assert_eq!(mesh.vertices[2].pos, pos2(0.0, 6.5));
     }
 
     #[test]
