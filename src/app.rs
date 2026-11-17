@@ -731,12 +731,12 @@ impl SandboxApp {
             Tool::Axle => JointKind::Revolute {
                 motor_enabled: false,
                 motor_speed: 2.0,
-                motor_torque: 10.0,
+                motor_torque: 1000.0,
             },
             Tool::Spring => JointKind::Spring {
                 rest_length: first.world.distance(second.world),
-                stiffness: 20.0,
-                damping: 1.0,
+                stiffness: 2000.0,
+                damping: 100.0,
             },
             Tool::Glue => JointKind::Fixed,
             _ => return,
