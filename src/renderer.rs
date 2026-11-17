@@ -274,7 +274,7 @@ pub fn draw_resize_overlay(
                 Stroke::new(1.0, guide_color),
             );
             painter.text(
-                width_midpoint + width_offset * 1.2,
+                width_midpoint + width_offset * 2.0,
                 eframe::egui::Align2::CENTER_CENTER,
                 format!("{:.3} m", max.x - min.x),
                 font.clone(),
@@ -290,7 +290,7 @@ pub fn draw_resize_overlay(
                 Stroke::new(1.0, guide_color),
             );
             painter.text(
-                height_midpoint + height_offset * 1.2,
+                height_midpoint + height_offset * 2.0,
                 eframe::egui::Align2::CENTER_CENTER,
                 format!("{:.3} m", max.y - min.y),
                 font,
@@ -764,9 +764,10 @@ mod tests {
         let offset = outward_guide_offset(center, guide_midpoint);
         assert!((offset.length() - 16.0).abs() < 0.0001);
         assert!(offset.x > 0.0 && offset.y > 0.0);
-        let label_position = guide_midpoint + offset * 1.2;
+        let label_position = guide_midpoint + offset * 2.0;
         assert!(label_position.x > guide_midpoint.x);
         assert!(label_position.y > guide_midpoint.y);
+        assert!(label_position.distance(guide_midpoint) > 12.0);
         assert_eq!(
             outward_guide_offset(center, center),
             eframe::egui::vec2(0.0, 16.0)
