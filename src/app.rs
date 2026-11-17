@@ -1459,7 +1459,22 @@ impl SandboxApp {
                         .ctx()
                         .input(|input| input.pointer.button_pressed(PointerButton::Primary))
                 {
-                    if let Some(id) = self.scene.hit_test(world) {
+                    let ctrl = ui.ctx().input(|input| input.modifiers.ctrl);
+                    let clicked_body = self.scene.hit_test(world);
+                    if ctrl {
+                        self.drag = None;
+                        self.selection_drag = None;
+                        self.resize_drag = None;
+                        if let Some(id) = clicked_body {
+                            if let Some(index) =
+                                self.selected.iter().position(|selected| *selected == id)
+                            {
+                                self.selected.remove(index);
+                            } else {
+                                self.selected.push(id);
+                            }
+                        }
+                    } else if let Some(id) = clicked_body {
                         self.selection_drag = None;
                         self.resize_drag = None;
                         let running = self.running;
@@ -1569,11 +1584,29 @@ impl SandboxApp {
                             start_rotation: self.scene.body(id).map_or(0.0, |body| body.rotation),
                             recorded: false,
                         });
-                    } else if let Some(id) = self.scene.hit_test(world) {
-                        self.selected = vec![id];
-                        self.resize_drag = None;
                     } else {
-                        self.selected.clear();
+                        let ctrl = ui.ctx().input(|input| input.modifiers.ctrl);
+                        let clicked_body = self.scene.hit_test(world);
+                        if ctrl {
+                            if let Some(id) = clicked_body {
+                                self.tool = Tool::Select;
+                                if let Some(index) =
+                                    self.selected.iter().position(|selected| *selected == id)
+                                {
+                                    self.selected.remove(index);
+                                } else {
+                                    self.selected.push(id);
+                                }
+                            }
+                        } else if let Some(id) = clicked_body {
+                            if self.selected.as_slice() != [id] {
+                                self.tool = Tool::Select;
+                            }
+                            self.selected = vec![id];
+                        } else {
+                            self.selected.clear();
+                            self.tool = Tool::Select;
+                        }
                         self.resize_drag = None;
                     }
                 }
@@ -1584,14 +1617,6 @@ impl SandboxApp {
             Tool::Tracer => {
                 if response.clicked() {
                     self.create_tracer_at(world);
-                }
-            }
-            Tool::Delete => {
-                if response.clicked()
-                    && let Some(id) = self.scene.hit_test(world)
-                {
-                    self.selected = vec![id];
-                    self.delete_selected();
                 }
             }
             Tool::Polygon => {
@@ -1813,6 +1838,7 @@ impl SandboxApp {
                             "Select / Resize / Box / Circle / Polygon / Axle / Spring / Glue / Tracer",
                         ),
                         ("Space", "Play or pause"),
+                        ("Ctrl+click", "Add or remove an object from the selection"),
                         ("Delete", "Delete selected objects"),
                         ("Ctrl+D", "Duplicate selected objects to the right"),
                         ("Ctrl+Z / Ctrl+Shift+Z", "Undo / redo edits and paused states"),
@@ -2188,6 +2214,15 @@ mod tests {
         }
     }
 
+    fn ctrl_primary_button(position: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos: position,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::CTRL,
+        }
+    }
+
     fn shape_contains_text(shape: &egui::Shape, text: &str) -> bool {
         match shape {
             egui::Shape::Text(shape) => shape.galley.text().contains(text),
@@ -2287,5 +2322,91 @@ mod tests {
         assert_eq!(app.selected, vec![1]);
         assert!(app.history.can_undo());
         assert!(!app.history.can_redo());
+    }
+
+    #[test]
+    fn ctrl_click_toggles_multi_selection() {
+        let mut app = test_app(vec![
+            Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO),
+            Body::new(2, Shape::Circle { radius: 0.5 }, Vec2::new(2.0, 0.0)),
+        ]);
+        let context = egui::Context::default();
+        let first = Pos2::new(200.0, 150.0);
+        let second = Pos2::new(300.0, 150.0);
+        click(&mut app, &context, first, false);
+        assert_eq!(app.selected, vec![1]);
+
+        click(&mut app, &context, second, true);
+        assert_eq!(app.selected, vec![1, 2]);
+        click(&mut app, &context, first, true);
+        assert_eq!(app.selected, vec![2]);
+        click(&mut app, &context, Pos2::new(20.0, 20.0), true);
+        assert_eq!(app.selected, vec![2]);
+        click(&mut app, &context, first, false);
+        assert_eq!(app.selected, vec![1]);
+        assert!(!app.history.can_undo());
+        assert!(!app.history.can_redo());
+    }
+
+    #[test]
+    fn resize_exits_when_its_body_is_deselected() {
+        let mut app = test_app(vec![
+            Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO),
+            Body::new(2, Shape::Circle { radius: 0.5 }, Vec2::new(2.0, 0.0)),
+        ]);
+        let context = egui::Context::default();
+        let first = Pos2::new(200.0, 150.0);
+        let second = Pos2::new(300.0, 150.0);
+        app.tool = Tool::Resize;
+        app.selected = vec![1];
+
+        click(&mut app, &context, first, false);
+        assert_eq!(app.tool, Tool::Resize);
+        assert_eq!(app.selected, vec![1]);
+        click(&mut app, &context, second, false);
+        assert_eq!(app.tool, Tool::Select);
+        assert_eq!(app.selected, vec![2]);
+
+        app.tool = Tool::Resize;
+        app.selected = vec![1];
+        click(&mut app, &context, Pos2::new(20.0, 20.0), false);
+        assert_eq!(app.tool, Tool::Select);
+        assert!(app.selected.is_empty());
+
+        app.tool = Tool::Resize;
+        app.selected = vec![1, 2];
+        click(&mut app, &context, first, true);
+        assert_eq!(app.tool, Tool::Select);
+        assert_eq!(app.selected, vec![2]);
+    }
+
+    fn click(app: &mut SandboxApp, context: &egui::Context, position: Pos2, ctrl: bool) {
+        run_canvas(app, context, vec![egui::Event::PointerMoved(position)]);
+        let event = if ctrl {
+            ctrl_primary_button
+        } else {
+            primary_button
+        };
+        let modifiers = if ctrl {
+            egui::Modifiers::CTRL
+        } else {
+            egui::Modifiers::NONE
+        };
+        run_canvas(
+            app,
+            context,
+            vec![
+                egui::Event::ModifiersChanged(modifiers),
+                event(position, true),
+            ],
+        );
+        run_canvas(
+            app,
+            context,
+            vec![
+                egui::Event::ModifiersChanged(modifiers),
+                event(position, false),
+            ],
+        );
     }
 }

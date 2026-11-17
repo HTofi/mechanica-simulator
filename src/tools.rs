@@ -11,11 +11,10 @@ pub enum Tool {
     Spring,
     Glue,
     Tracer,
-    Delete,
 }
 
 impl Tool {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 9] = [
         Self::Select,
         Self::Resize,
         Self::Box,
@@ -25,7 +24,6 @@ impl Tool {
         Self::Spring,
         Self::Glue,
         Self::Tracer,
-        Self::Delete,
     ];
 
     pub fn label(self) -> &'static str {
@@ -39,7 +37,6 @@ impl Tool {
             Self::Spring => "Spring",
             Self::Glue => "Glue",
             Self::Tracer => "Tracer",
-            Self::Delete => "Delete",
         }
     }
 
@@ -54,7 +51,6 @@ impl Tool {
             Self::Spring => "∿",
             Self::Glue => "▣",
             Self::Tracer => "✎",
-            Self::Delete => "×",
         }
     }
 
@@ -69,7 +65,6 @@ impl Tool {
             Self::Spring => [90, 225, 190],
             Self::Glue => [200, 170, 255],
             Self::Tracer => [80, 220, 220],
-            Self::Delete => [255, 110, 120],
         }
     }
 
@@ -84,17 +79,16 @@ impl Tool {
             Self::Spring => "S",
             Self::Glue => "G",
             Self::Tracer => "T",
-            Self::Delete => "Del",
         }
     }
 
     pub fn hint(self) -> &'static str {
         match self {
             Self::Select => {
-                "Click and drag bodies. Drag empty space to select multiple objects; drag a selected group while paused to move it together. While playing, the mouse acts like a spring."
+                "Click and drag bodies. Ctrl+click toggles objects in the selection, or drag empty space to select multiple objects; drag a selected group while paused to move it together. While playing, the mouse acts like a spring."
             }
             Self::Resize => {
-                "Drag side handles to resize with the opposite side fixed; drag corners to scale proportionally. Drag the outer rotation handle to rotate."
+                "Drag side handles to resize with the opposite side fixed; drag corners to scale proportionally. Drag the outer rotation handle to rotate. Click another object or empty space to return to Select / Drag."
             }
             Self::Box => "Drag to draw a box. Hold Shift for a square.",
             Self::Circle => "Drag from the center to set the radius.",
@@ -109,7 +103,6 @@ impl Tool {
             Self::Tracer => {
                 "Click a body to trace the clicked point; the tracer follows its rotation."
             }
-            Self::Delete => "Click an object to delete it and any attached joints and tracers.",
         }
     }
 }
