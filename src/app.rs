@@ -1129,24 +1129,30 @@ impl SandboxApp {
         });
     }
 
-    fn show_selection_menu(&mut self, response: &egui::Response) {
-        response.container_context_menu(|ui| {
-            if self.selected.len() > 1 {
-                ui.label(format!("{} bodies selected", self.selected.len()));
-            }
-            if ui.button("Duplicate").clicked() {
-                self.duplicate_selected();
-                ui.close();
-            }
-            if ui.button("Delete").clicked() {
-                self.delete_selected();
-                ui.close();
-            }
-            if ui.button("Freeze").clicked() {
-                self.freeze_selected();
-                ui.close();
-            }
-        });
+    fn show_selection_menu(
+        &mut self,
+        response: &egui::Response,
+        open: Option<egui::SetOpenCommand>,
+    ) {
+        egui::Popup::context_menu(response)
+            .open_memory(open)
+            .show(|ui| {
+                if self.selected.len() > 1 {
+                    ui.label(format!("{} bodies selected", self.selected.len()));
+                }
+                if ui.button("Duplicate").clicked() {
+                    self.duplicate_selected();
+                    ui.close();
+                }
+                if ui.button("Delete").clicked() {
+                    self.delete_selected();
+                    ui.close();
+                }
+                if ui.button("Freeze").clicked() {
+                    self.freeze_selected();
+                    ui.close();
+                }
+            });
     }
 
     fn resize_interaction_at(
@@ -1371,6 +1377,26 @@ impl SandboxApp {
         let pointer = response
             .interact_pointer_pos()
             .or_else(|| ui.ctx().pointer_hover_pos());
+        let menu_open = if response.container_secondary_clicked() {
+            let clicked_body =
+                pointer
+                    .filter(|point| viewport.contains(*point))
+                    .and_then(|point| {
+                        self.scene
+                            .hit_test(self.camera.screen_to_world(viewport, point))
+                    });
+            if let Some(id) = clicked_body
+                && !self.selected.contains(&id)
+            {
+                self.selected = vec![id];
+            }
+            Some(egui::SetOpenCommand::Bool(clicked_body.is_some()))
+        } else if response.container_clicked() {
+            Some(egui::SetOpenCommand::Bool(false))
+        } else {
+            None
+        };
+        self.show_selection_menu(response, menu_open);
         if response.hovered() {
             let scroll = ui.ctx().input(|input| input.smooth_scroll_delta.y);
             if scroll.abs() > 0.0
@@ -1406,14 +1432,6 @@ impl SandboxApp {
         };
         let world = self.camera.screen_to_world(viewport, pointer);
         let snapped = self.snap(world);
-        if response.container_secondary_clicked()
-            && let Some(id) = self.scene.hit_test(world)
-        {
-            if !self.selected.contains(&id) {
-                self.selected = vec![id];
-            }
-            self.show_selection_menu(response);
-        }
         if matches!(
             self.tool,
             Tool::Polygon | Tool::Axle | Tool::Spring | Tool::Glue
@@ -2056,5 +2074,172 @@ impl eframe::App for SandboxApp {
             Self::apply_button_color(&context, self.button_color);
             self.save_preferences();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_app(bodies: Vec<Body>) -> SandboxApp {
+        let defaults = Scene::default();
+        let scene = Scene {
+            bodies,
+            ..defaults.clone()
+        };
+        let physics = Physics::new(&scene);
+        SandboxApp {
+            scene,
+            physics,
+            history: History::default(),
+            plots: HashMap::new(),
+            traces: HashMap::new(),
+            preferred_solver_iterations: defaults.solver_iterations,
+            preferred_substeps: defaults.substeps,
+            preferred_length_unit: defaults.length_unit,
+            preferred_internal_pgs_iterations: defaults.num_internal_pgs_iterations,
+            preferred_internal_stabilization_iterations: defaults
+                .num_internal_stabilization_iterations,
+            preferred_max_ccd_substeps: defaults.max_ccd_substeps,
+            preferred_prediction_distance: defaults.normalized_prediction_distance,
+            preferred_allowed_linear_error: defaults.normalized_allowed_linear_error,
+            camera: Camera::from(crate::model::CameraState {
+                center: Vec2::ZERO,
+                pixels_per_meter: 50.0,
+            }),
+            tool: Tool::Select,
+            tool_state: ToolState::default(),
+            selected: Vec::new(),
+            drag: None,
+            selection_drag: None,
+            resize_drag: None,
+            experiment: None,
+            running: false,
+            speed: 1.0,
+            clock: SimulationClock::default(),
+            current_file: None,
+            dirty: false,
+            status: String::new(),
+            show_grid: false,
+            snap: false,
+            show_inspector: true,
+            inspector_width: 372.92578,
+            font_size: 20.0,
+            font_size_draft: 20.0,
+            button_color: [73, 73, 73, 255],
+            button_color_draft: [73, 73, 73, 255],
+            normal_window_size: [1280.0, 800.0],
+            window_maximized: false,
+            show_settings: false,
+            show_help: false,
+            pending: None,
+            last_frame: Instant::now(),
+            last_recovery: Instant::now(),
+            fps: 60.0,
+        }
+    }
+
+    fn run_canvas(
+        app: &mut SandboxApp,
+        context: &egui::Context,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
+        let viewport = Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 300.0));
+        let mut output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(viewport),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(viewport)
+                        .id_salt("test_canvas"),
+                    |ui| app.show_canvas(ui),
+                );
+            },
+        );
+        output.textures_delta.clear();
+        output
+    }
+
+    fn pointer_button(position: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos: position,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    fn shape_contains_text(shape: &egui::Shape, text: &str) -> bool {
+        match shape {
+            egui::Shape::Text(shape) => shape.galley.text().contains(text),
+            egui::Shape::Vec(shapes) => shapes.iter().any(|shape| shape_contains_text(shape, text)),
+            _ => false,
+        }
+    }
+
+    fn output_contains_text(output: &egui::FullOutput, text: &str) -> bool {
+        output
+            .shapes
+            .iter()
+            .any(|shape| shape_contains_text(&shape.shape, text))
+    }
+
+    fn assert_selection_menu(output: &egui::FullOutput) {
+        for label in ["Duplicate", "Delete", "Freeze"] {
+            assert!(
+                output_contains_text(output, label),
+                "missing selection menu item {label}"
+            );
+        }
+    }
+
+    #[test]
+    fn selection_menu_persists_and_empty_space_does_not_open_it() {
+        let mut app = test_app(vec![Body::new(
+            1,
+            Shape::Circle { radius: 0.5 },
+            Vec2::ZERO,
+        )]);
+        let context = egui::Context::default();
+        let body = Pos2::new(200.0, 150.0);
+        run_canvas(&mut app, &context, vec![egui::Event::PointerMoved(body)]);
+        run_canvas(&mut app, &context, vec![pointer_button(body, true)]);
+        run_canvas(&mut app, &context, vec![pointer_button(body, false)]);
+        assert_eq!(app.selected, vec![1]);
+
+        let idle = run_canvas(&mut app, &context, vec![]);
+        assert_selection_menu(&idle);
+
+        let empty = Pos2::new(20.0, 20.0);
+        run_canvas(&mut app, &context, vec![egui::Event::PointerMoved(empty)]);
+        run_canvas(&mut app, &context, vec![pointer_button(empty, true)]);
+        let closed = run_canvas(&mut app, &context, vec![pointer_button(empty, false)]);
+        assert!(!output_contains_text(&closed, "Duplicate"));
+        let idle = run_canvas(&mut app, &context, vec![]);
+        assert!(!output_contains_text(&idle, "Duplicate"));
+    }
+
+    #[test]
+    fn right_click_preserves_the_selected_group() {
+        let mut app = test_app(vec![
+            Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO),
+            Body::new(2, Shape::Circle { radius: 0.5 }, Vec2::new(2.0, 0.0)),
+        ]);
+        app.selected = vec![1, 2];
+        let context = egui::Context::default();
+        let body = Pos2::new(200.0, 150.0);
+        run_canvas(&mut app, &context, vec![egui::Event::PointerMoved(body)]);
+        run_canvas(&mut app, &context, vec![pointer_button(body, true)]);
+        run_canvas(&mut app, &context, vec![pointer_button(body, false)]);
+
+        assert_eq!(app.selected, vec![1, 2]);
+        let idle = run_canvas(&mut app, &context, vec![]);
+        assert!(output_contains_text(&idle, "2 bodies selected"));
+        assert_selection_menu(&idle);
+        assert_selection_menu(&run_canvas(&mut app, &context, vec![]));
     }
 }
