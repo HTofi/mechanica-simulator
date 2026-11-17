@@ -88,7 +88,7 @@ impl Tool {
                 "Click and drag bodies. Ctrl+click toggles objects in the selection, or drag empty space to select multiple objects; drag a selected group while paused to move it together. While playing, the mouse acts like a spring."
             }
             Self::Resize => {
-                "Drag side handles to resize with the opposite side fixed; drag corners to scale proportionally. Drag the outer rotation handle to rotate. Click another object or empty space to return to Select / Drag."
+                "Drag side handles to resize with the opposite side fixed; drag corners to scale proportionally. Drag the outer rotation handle to rotate. Click objects to choose what to resize; click empty space to return to Select / Drag."
             }
             Self::Box => "Drag to draw a box. Hold Shift for a square.",
             Self::Circle => "Drag from the center to set the radius.",

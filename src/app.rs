@@ -1589,7 +1589,6 @@ impl SandboxApp {
                         let clicked_body = self.scene.hit_test(world);
                         if ctrl {
                             if let Some(id) = clicked_body {
-                                self.tool = Tool::Select;
                                 if let Some(index) =
                                     self.selected.iter().position(|selected| *selected == id)
                                 {
@@ -1597,11 +1596,10 @@ impl SandboxApp {
                                 } else {
                                     self.selected.push(id);
                                 }
-                            }
-                        } else if let Some(id) = clicked_body {
-                            if self.selected.as_slice() != [id] {
+                            } else {
                                 self.tool = Tool::Select;
                             }
+                        } else if let Some(id) = clicked_body {
                             self.selected = vec![id];
                         } else {
                             self.selected.clear();
@@ -2349,7 +2347,7 @@ mod tests {
     }
 
     #[test]
-    fn resize_exits_when_its_body_is_deselected() {
+    fn resize_stays_active_when_selecting_objects_and_exits_on_sky() {
         let mut app = test_app(vec![
             Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO),
             Body::new(2, Shape::Circle { radius: 0.5 }, Vec2::new(2.0, 0.0)),
@@ -2358,17 +2356,14 @@ mod tests {
         let first = Pos2::new(200.0, 150.0);
         let second = Pos2::new(300.0, 150.0);
         app.tool = Tool::Resize;
-        app.selected = vec![1];
 
         click(&mut app, &context, first, false);
         assert_eq!(app.tool, Tool::Resize);
         assert_eq!(app.selected, vec![1]);
         click(&mut app, &context, second, false);
-        assert_eq!(app.tool, Tool::Select);
+        assert_eq!(app.tool, Tool::Resize);
         assert_eq!(app.selected, vec![2]);
 
-        app.tool = Tool::Resize;
-        app.selected = vec![1];
         click(&mut app, &context, Pos2::new(20.0, 20.0), false);
         assert_eq!(app.tool, Tool::Select);
         assert!(app.selected.is_empty());
@@ -2376,6 +2371,9 @@ mod tests {
         app.tool = Tool::Resize;
         app.selected = vec![1, 2];
         click(&mut app, &context, first, true);
+        assert_eq!(app.tool, Tool::Resize);
+        assert_eq!(app.selected, vec![2]);
+        click(&mut app, &context, Pos2::new(20.0, 20.0), true);
         assert_eq!(app.tool, Tool::Select);
         assert_eq!(app.selected, vec![2]);
     }
