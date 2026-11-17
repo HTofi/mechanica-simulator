@@ -1130,7 +1130,7 @@ impl SandboxApp {
     }
 
     fn show_selection_menu(&mut self, response: &egui::Response) {
-        response.context_menu(|ui| {
+        response.container_context_menu(|ui| {
             if self.selected.len() > 1 {
                 ui.label(format!("{} bodies selected", self.selected.len()));
             }
@@ -1406,7 +1406,7 @@ impl SandboxApp {
         };
         let world = self.camera.screen_to_world(viewport, pointer);
         let snapped = self.snap(world);
-        if response.secondary_clicked()
+        if response.container_secondary_clicked()
             && let Some(id) = self.scene.hit_test(world)
         {
             if !self.selected.contains(&id) {
