@@ -192,24 +192,14 @@ pub struct ResizeOverlay {
     pub font_size: f32,
 }
 
-fn resize_frame_screen_bounds(frame: &[Pos2; 4]) -> (f32, f32, f32, f32) {
-    let left = frame
-        .iter()
-        .map(|point| point.x)
-        .fold(f32::INFINITY, f32::min);
-    let right = frame
-        .iter()
-        .map(|point| point.x)
-        .fold(f32::NEG_INFINITY, f32::max);
-    let top = frame
-        .iter()
-        .map(|point| point.y)
-        .fold(f32::INFINITY, f32::min);
-    let bottom = frame
-        .iter()
-        .map(|point| point.y)
-        .fold(f32::NEG_INFINITY, f32::max);
-    (left, right, top, bottom)
+fn outward_guide_offset(center: Pos2, guide_midpoint: Pos2) -> eframe::egui::Vec2 {
+    let direction = guide_midpoint - center;
+    let length = direction.length();
+    if length <= f32::EPSILON {
+        eframe::egui::vec2(0.0, 16.0)
+    } else {
+        direction * (16.0 / length)
+    }
 }
 
 pub fn draw_resize_overlay(
@@ -273,27 +263,35 @@ pub fn draw_resize_overlay(
             );
         }
         _ => {
-            let (left, right, top, bottom) = resize_frame_screen_bounds(&frame);
-            let width_y = bottom + 16.0;
+            let center = camera.world_to_screen(viewport, body.position);
+            let width_midpoint = pos2(
+                (frame[3].x + frame[2].x) * 0.5,
+                (frame[3].y + frame[2].y) * 0.5,
+            );
+            let width_offset = outward_guide_offset(center, width_midpoint);
             painter.line_segment(
-                [pos2(left, width_y), pos2(right, width_y)],
+                [frame[3] + width_offset, frame[2] + width_offset],
                 Stroke::new(1.0, guide_color),
             );
             painter.text(
-                pos2((left + right) * 0.5, width_y + 3.0),
-                eframe::egui::Align2::CENTER_TOP,
+                width_midpoint + width_offset * 1.2,
+                eframe::egui::Align2::CENTER_CENTER,
                 format!("{:.3} m", max.x - min.x),
                 font.clone(),
                 guide_color,
             );
-            let height_x = right + 16.0;
+            let height_midpoint = pos2(
+                (frame[2].x + frame[1].x) * 0.5,
+                (frame[2].y + frame[1].y) * 0.5,
+            );
+            let height_offset = outward_guide_offset(center, height_midpoint);
             painter.line_segment(
-                [pos2(height_x, top), pos2(height_x, bottom)],
+                [frame[2] + height_offset, frame[1] + height_offset],
                 Stroke::new(1.0, guide_color),
             );
             painter.text(
-                pos2(height_x + 3.0, (top + bottom) * 0.5),
-                eframe::egui::Align2::LEFT_CENTER,
+                height_midpoint + height_offset * 1.2,
+                eframe::egui::Align2::CENTER_CENTER,
                 format!("{:.3} m", max.y - min.y),
                 font,
                 guide_color,
@@ -760,31 +758,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resize_guides_stay_outside_rotated_frame() {
-        let frame = [
-            pos2(10.0, 40.0),
-            pos2(80.0, 10.0),
-            pos2(120.0, 70.0),
-            pos2(50.0, 100.0),
-        ];
-        let (left, right, top, bottom) = resize_frame_screen_bounds(&frame);
-        assert_eq!(left, 10.0);
-        assert_eq!(right, 120.0);
-        assert_eq!(top, 10.0);
-        assert_eq!(bottom, 100.0);
-        assert!(
-            bottom + 16.0
-                > frame
-                    .iter()
-                    .map(|point| point.y)
-                    .fold(f32::NEG_INFINITY, f32::max)
-        );
-        assert!(
-            right + 16.0
-                > frame
-                    .iter()
-                    .map(|point| point.x)
-                    .fold(f32::NEG_INFINITY, f32::max)
+    fn resize_guides_rotate_and_stay_outside_body() {
+        let center = pos2(50.0, 50.0);
+        let guide_midpoint = pos2(80.0, 70.0);
+        let offset = outward_guide_offset(center, guide_midpoint);
+        assert!((offset.length() - 16.0).abs() < 0.0001);
+        assert!(offset.x > 0.0 && offset.y > 0.0);
+        let label_position = guide_midpoint + offset * 1.2;
+        assert!(label_position.x > guide_midpoint.x);
+        assert!(label_position.y > guide_midpoint.y);
+        assert_eq!(
+            outward_guide_offset(center, center),
+            eframe::egui::vec2(0.0, 16.0)
         );
     }
 
