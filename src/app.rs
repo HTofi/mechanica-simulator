@@ -25,6 +25,7 @@ struct DragState {
     local_anchor: Vec2,
     running: bool,
     group: Vec<ObjectId>,
+    recorded: bool,
 }
 
 struct SelectionDrag {
@@ -426,23 +427,30 @@ impl SandboxApp {
         self.physics.rebuild(&self.scene);
     }
 
+    fn restore_history_scene(&mut self, scene: Scene) {
+        self.scene = scene;
+        self.selected.retain(|id| self.scene.body(*id).is_some());
+        self.drag = None;
+        self.selection_drag = None;
+        self.resize_drag = None;
+        self.tool_state.clear();
+        self.rebuild_after_edit();
+        traces::reset_traces(
+            &mut self.traces,
+            &self.scene,
+            &self.physics,
+            self.clock.simulation_time,
+        );
+        self.dirty = true;
+    }
+
     fn undo(&mut self) {
         if self.running {
             self.status = "Pause the experiment before using undo or redo".into();
             return;
         }
         if let Some(scene) = self.history.undo(&self.scene) {
-            self.scene = scene;
-            self.selected.clear();
-            self.tool_state.clear();
-            self.rebuild_after_edit();
-            traces::reset_traces(
-                &mut self.traces,
-                &self.scene,
-                &self.physics,
-                self.clock.simulation_time,
-            );
-            self.dirty = true;
+            self.restore_history_scene(scene);
         }
     }
 
@@ -452,17 +460,7 @@ impl SandboxApp {
             return;
         }
         if let Some(scene) = self.history.redo(&self.scene) {
-            self.scene = scene;
-            self.selected.clear();
-            self.tool_state.clear();
-            self.rebuild_after_edit();
-            traces::reset_traces(
-                &mut self.traces,
-                &self.scene,
-                &self.physics,
-                self.clock.simulation_time,
-            );
-            self.dirty = true;
+            self.restore_history_scene(scene);
         }
     }
 
@@ -1476,9 +1474,6 @@ impl SandboxApp {
                             let body = self.scene.body(id).unwrap();
                             (body.position, body.local_point(world))
                         };
-                        if !running {
-                            self.record_edit();
-                        }
                         self.tool_state.current = Some(world);
                         self.drag = Some(DragState {
                             body: id,
@@ -1486,6 +1481,7 @@ impl SandboxApp {
                             local_anchor,
                             running,
                             group,
+                            recorded: false,
                         });
                     } else {
                         self.drag = None;
@@ -1501,18 +1497,30 @@ impl SandboxApp {
                         selection.current = world;
                         selection.dragged = true;
                     }
-                    let drag_data = self
-                        .drag
-                        .as_ref()
-                        .map(|drag| (drag.body, drag.offset, drag.running, drag.group.clone()));
-                    if let Some((id, offset, running, group)) = drag_data {
+                    let drag_data = self.drag.as_ref().map(|drag| {
+                        (
+                            drag.body,
+                            drag.offset,
+                            drag.running,
+                            drag.group.clone(),
+                            drag.recorded,
+                        )
+                    });
+                    if let Some((id, offset, running, group, recorded)) = drag_data {
                         if running {
                             self.tool_state.current = Some(world);
                         } else {
                             let position = self.snap(world + offset);
                             let current =
                                 self.scene.body(id).map_or(position, |body| body.position);
-                            self.scene.translate_bodies(&group, position - current);
+                            let delta = position - current;
+                            if delta != Vec2::ZERO {
+                                if !recorded {
+                                    self.record_edit();
+                                }
+                                self.scene.translate_bodies(&group, delta);
+                                self.drag.as_mut().unwrap().recorded = true;
+                            }
                         }
                     }
                 }
@@ -2171,6 +2179,15 @@ mod tests {
         }
     }
 
+    fn primary_button(position: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos: position,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
     fn shape_contains_text(shape: &egui::Shape, text: &str) -> bool {
         match shape {
             egui::Shape::Text(shape) => shape.galley.text().contains(text),
@@ -2239,5 +2256,36 @@ mod tests {
         assert!(output_contains_text(&idle, "2 bodies selected"));
         assert_selection_menu(&idle);
         assert_selection_menu(&run_canvas(&mut app, &context, vec![]));
+    }
+
+    #[test]
+    fn selection_click_preserves_redo_and_adds_no_undo_entry() {
+        let mut app = test_app(vec![Body::new(
+            1,
+            Shape::Circle { radius: 0.5 },
+            Vec2::ZERO,
+        )]);
+        app.selected = vec![1];
+        app.record_edit();
+        app.scene.body_mut(1).unwrap().position.x = 2.0;
+        app.undo();
+        assert_eq!(app.selected, vec![1]);
+        assert!(!app.history.can_undo());
+        assert!(app.history.can_redo());
+
+        let context = egui::Context::default();
+        let body = Pos2::new(200.0, 150.0);
+        run_canvas(&mut app, &context, vec![egui::Event::PointerMoved(body)]);
+        run_canvas(&mut app, &context, vec![primary_button(body, true)]);
+        run_canvas(&mut app, &context, vec![primary_button(body, false)]);
+
+        assert_eq!(app.selected, vec![1]);
+        assert!(!app.history.can_undo());
+        assert!(app.history.can_redo());
+        app.redo();
+        assert_eq!(app.scene.body(1).unwrap().position.x, 2.0);
+        assert_eq!(app.selected, vec![1]);
+        assert!(app.history.can_undo());
+        assert!(!app.history.can_redo());
     }
 }
