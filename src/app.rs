@@ -533,6 +533,18 @@ impl SandboxApp {
         );
     }
 
+    fn freeze_selected(&mut self) {
+        if self.selected.is_empty() {
+            return;
+        }
+        self.record_edit();
+        self.scene.freeze_bodies(&self.selected);
+        for id in self.selected.clone() {
+            self.physics.freeze_body(id);
+        }
+        self.rebuild_after_edit();
+    }
+
     fn finish_selection_drag(&mut self) {
         let Some(selection) = self.selection_drag.take() else {
             return;
@@ -989,12 +1001,6 @@ impl SandboxApp {
             let previous = self.scene.clone();
             let locked = self.running;
             let result = inspector::show(ui, &mut self.scene, &self.selected, locked);
-            if result.duplicate_selection {
-                self.duplicate_selected();
-            }
-            if result.delete_selection {
-                self.delete_selected();
-            }
             if let Some(id) = result.plot_body {
                 self.open_plot(id);
             }
@@ -1120,6 +1126,26 @@ impl SandboxApp {
             }
             ui.separator();
             ui.add(egui::Label::new(&self.status).truncate());
+        });
+    }
+
+    fn show_selection_menu(&mut self, response: &egui::Response) {
+        response.context_menu(|ui| {
+            if self.selected.len() > 1 {
+                ui.label(format!("{} bodies selected", self.selected.len()));
+            }
+            if ui.button("Duplicate").clicked() {
+                self.duplicate_selected();
+                ui.close();
+            }
+            if ui.button("Delete").clicked() {
+                self.delete_selected();
+                ui.close();
+            }
+            if ui.button("Freeze").clicked() {
+                self.freeze_selected();
+                ui.close();
+            }
         });
     }
 
@@ -1380,6 +1406,14 @@ impl SandboxApp {
         };
         let world = self.camera.screen_to_world(viewport, pointer);
         let snapped = self.snap(world);
+        if response.secondary_clicked()
+            && let Some(id) = self.scene.hit_test(world)
+        {
+            if !self.selected.contains(&id) {
+                self.selected = vec![id];
+            }
+            self.show_selection_menu(response);
+        }
         if matches!(
             self.tool,
             Tool::Polygon | Tool::Axle | Tool::Spring | Tool::Glue
@@ -1761,6 +1795,7 @@ impl SandboxApp {
                         ("Ctrl+N / Ctrl+O / Ctrl+S", "New / open / save"),
                         ("Mouse wheel", "Zoom at pointer"),
                         ("Right mouse drag", "Pan"),
+                        ("Right click object", "Duplicate / Delete / Freeze selection"),
                         ("Escape / Enter", "Cancel / finish polygon"),
                     ] {
                         ui.label(RichText::new(key).monospace());

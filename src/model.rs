@@ -565,6 +565,17 @@ impl Scene {
         }
     }
 
+    pub fn freeze_bodies(&mut self, selected: &[ObjectId]) {
+        for body in self
+            .bodies
+            .iter_mut()
+            .filter(|body| selected.contains(&body.id))
+        {
+            body.linear_velocity = Vec2::ZERO;
+            body.angular_velocity = 0.0;
+        }
+    }
+
     pub fn resize_body(
         &mut self,
         id: ObjectId,
@@ -1183,6 +1194,28 @@ mod tests {
         assert_eq!(scene.body(1).unwrap().position, Vec2::new(0.25, 2.0));
         assert_eq!(scene.body(2).unwrap().position, Vec2::new(2.25, 0.0));
         assert_eq!(scene.body(3).unwrap().position, Vec2::new(5.0, 2.0));
+    }
+
+    #[test]
+    fn freeze_bodies_clears_only_selected_velocities() {
+        let mut scene = Scene::default();
+        for (id, position) in [
+            (1, Vec2::new(0.0, 1.0)),
+            (2, Vec2::new(2.0, -1.0)),
+            (3, Vec2::new(5.0, 2.0)),
+        ] {
+            let mut body = Body::new(id, Shape::Circle { radius: 0.5 }, position);
+            body.linear_velocity = Vec2::new(1.0, 2.0);
+            body.angular_velocity = 3.0;
+            scene.bodies.push(body);
+        }
+        scene.freeze_bodies(&[1, 2]);
+        for id in [1, 2] {
+            assert_eq!(scene.body(id).unwrap().linear_velocity, Vec2::ZERO);
+            assert_eq!(scene.body(id).unwrap().angular_velocity, 0.0);
+        }
+        assert_eq!(scene.body(3).unwrap().linear_velocity, Vec2::new(1.0, 2.0));
+        assert_eq!(scene.body(3).unwrap().angular_velocity, 3.0);
     }
 
     #[test]

@@ -7,8 +7,6 @@ use eframe::egui::{Color32, ComboBox, DragValue, Grid, RichText, Ui};
 #[derive(Default)]
 pub struct InspectorResult {
     pub changed: bool,
-    pub duplicate_selection: bool,
-    pub delete_selection: bool,
     pub delete_joint: Option<ObjectId>,
     pub delete_tracer: Option<ObjectId>,
     pub clear_trace: Option<ObjectId>,
@@ -26,22 +24,6 @@ pub fn show(
     let mut result = InspectorResult::default();
     ui.heading("Inspector");
     ui.separator();
-    if !selected.is_empty() {
-        ui.label(RichText::new("Selection").strong());
-        ui.horizontal(|ui| {
-            if ui.button("Duplicate").clicked() {
-                result.duplicate_selection = true;
-            }
-            if ui.button("Delete").clicked() {
-                result.delete_selection = true;
-            }
-        });
-        if selected.len() > 1 {
-            ui.label(format!("{} bodies selected", selected.len()));
-            ui.label("Use the group actions above to duplicate or delete the selection.");
-        }
-        ui.separator();
-    }
     let selected_body = if selected.len() == 1 {
         selected.first().copied()
     } else {
