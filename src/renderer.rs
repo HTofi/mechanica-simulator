@@ -80,6 +80,57 @@ fn append_fluid_contour(mesh: &mut Mesh, points: [Pos2; 3], values: [f32; 3], co
     }
 }
 
+fn append_clipped_material_contour(
+    mesh: &mut Mesh,
+    points: [Pos2; 3],
+    values: [f32; 3],
+    interface: [f32; 3],
+    sign: f32,
+    color: Color32,
+) {
+    let mut polygon = Vec::with_capacity(4);
+    for edge in 0..3 {
+        let next = (edge + 1) % 3;
+        let inside = interface[edge] * sign >= 0.0;
+        let next_inside = interface[next] * sign >= 0.0;
+        if inside {
+            polygon.push((points[edge], values[edge]));
+        }
+        if inside != next_inside {
+            let amount = interface[edge] / (interface[edge] - interface[next]);
+            polygon.push((
+                points[edge] + (points[next] - points[edge]) * amount,
+                values[edge] + (values[next] - values[edge]) * amount,
+            ));
+        }
+    }
+    for index in 1..polygon.len().saturating_sub(1) {
+        append_fluid_contour(
+            mesh,
+            [polygon[0].0, polygon[index].0, polygon[index + 1].0],
+            [polygon[0].1, polygon[index].1, polygon[index + 1].1],
+            color,
+        );
+    }
+}
+
+fn append_material_contour(
+    mesh: &mut Mesh,
+    points: [Pos2; 3],
+    values: [f32; 3],
+    interface: [f32; 3],
+    colors: [Color32; 2],
+) {
+    if interface.iter().all(|value| *value >= 0.0) {
+        append_fluid_contour(mesh, points, values, colors[0]);
+    } else if interface.iter().all(|value| *value <= 0.0) {
+        append_fluid_contour(mesh, points, values, colors[1]);
+    } else {
+        append_clipped_material_contour(mesh, points, values, interface, 1.0, colors[0]);
+        append_clipped_material_contour(mesh, points, values, interface, -1.0, colors[1]);
+    }
+}
+
 fn fluid_mesh(viewport: Rect, camera: Camera, regions: &[FluidRegion]) -> Mesh {
     let mut mesh = Mesh::default();
     if regions.iter().all(|region| region.particles.is_empty()) {
@@ -94,6 +145,7 @@ fn fluid_mesh(viewport: Rect, camera: Camera, regions: &[FluidRegion]) -> Mesh {
     let rows = ((viewport.height() + 2.0 * kernel_radius) / cell_size).ceil() as usize + 1;
     let mut field = vec![0.0_f32; columns * rows];
     let mut dominant_field = vec![(0_usize, f32::NEG_INFINITY); columns * rows];
+    let mut second_field = (regions.len() == 2).then(|| vec![0.0_f32; columns * rows]);
     let kernel_squared = kernel_radius * kernel_radius;
 
     for (region_index, region) in regions.iter().enumerate() {
@@ -121,6 +173,11 @@ fn fluid_mesh(viewport: Rect, camera: Camera, regions: &[FluidRegion]) -> Mesh {
                         let influence = (1.0 - distance_squared / kernel_squared).powi(3);
                         let index = row as usize * columns + column as usize;
                         field[index] += influence;
+                        if region_index == 1
+                            && let Some(second) = &mut second_field
+                        {
+                            second[index] += influence;
+                        }
                         if influence > dominant_field[index].1 {
                             dominant_field[index] = (region_index, influence);
                         }
@@ -161,18 +218,44 @@ fn fluid_mesh(viewport: Rect, camera: Camera, regions: &[FluidRegion]) -> Mesh {
                 pos2(x + cell_size, y + cell_size),
                 pos2(x, y + cell_size),
             ];
-            append_fluid_contour(
-                &mut mesh,
-                [points[0], points[1], points[2]],
-                [values[0], values[1], values[2]],
-                dominant_color([top_left, top_right, bottom_right]),
-            );
-            append_fluid_contour(
-                &mut mesh,
-                [points[0], points[2], points[3]],
-                [values[0], values[2], values[3]],
-                dominant_color([top_left, bottom_right, bottom_left]),
-            );
+            if let Some(second) = &second_field {
+                let colors = [regions[0].color, regions[1].color].map(|color| {
+                    Color32::from_rgba_unmultiplied(color[0], color[1], color[2], color[3])
+                });
+                let interface = [
+                    field[top_left] - 2.0 * second[top_left],
+                    field[top_right] - 2.0 * second[top_right],
+                    field[bottom_right] - 2.0 * second[bottom_right],
+                    field[bottom_left] - 2.0 * second[bottom_left],
+                ];
+                append_material_contour(
+                    &mut mesh,
+                    [points[0], points[1], points[2]],
+                    [values[0], values[1], values[2]],
+                    [interface[0], interface[1], interface[2]],
+                    colors,
+                );
+                append_material_contour(
+                    &mut mesh,
+                    [points[0], points[2], points[3]],
+                    [values[0], values[2], values[3]],
+                    [interface[0], interface[2], interface[3]],
+                    colors,
+                );
+            } else {
+                append_fluid_contour(
+                    &mut mesh,
+                    [points[0], points[1], points[2]],
+                    [values[0], values[1], values[2]],
+                    dominant_color([top_left, top_right, bottom_right]),
+                );
+                append_fluid_contour(
+                    &mut mesh,
+                    [points[0], points[2], points[3]],
+                    [values[0], values[2], values[3]],
+                    dominant_color([top_left, bottom_right, bottom_left]),
+                );
+            }
         }
     }
     mesh
@@ -1015,6 +1098,48 @@ mod tests {
             mesh.vertices
                 .iter()
                 .any(|vertex| vertex.color == Color32::BLUE)
+        );
+        let (triangles, _) = mesh.indices.as_chunks::<3>();
+        for triangle in triangles {
+            let first = mesh.vertices[triangle[0] as usize].color;
+            assert!(
+                triangle
+                    .iter()
+                    .all(|index| mesh.vertices[*index as usize].color == first)
+            );
+        }
+    }
+
+    #[test]
+    fn fluid_material_boundary_is_interpolated() {
+        let mut mesh = Mesh::default();
+        append_material_contour(
+            &mut mesh,
+            [pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(0.0, 10.0)],
+            [1.0; 3],
+            [1.0, -1.0, 1.0],
+            [Color32::RED, Color32::BLUE],
+        );
+
+        assert!(
+            mesh.vertices
+                .iter()
+                .any(|vertex| vertex.color == Color32::RED)
+        );
+        assert!(
+            mesh.vertices
+                .iter()
+                .any(|vertex| vertex.color == Color32::BLUE)
+        );
+        assert!(
+            mesh.vertices
+                .iter()
+                .any(|vertex| vertex.pos == pos2(5.0, 0.0))
+        );
+        assert!(
+            mesh.vertices
+                .iter()
+                .any(|vertex| vertex.pos == pos2(5.0, 5.0))
         );
         let (triangles, _) = mesh.indices.as_chunks::<3>();
         for triangle in triangles {
