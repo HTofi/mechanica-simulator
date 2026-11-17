@@ -202,6 +202,15 @@ fn outward_guide_offset(center: Pos2, guide_midpoint: Pos2) -> eframe::egui::Vec
     }
 }
 
+fn label_offset_from_guide(
+    guide_offset: eframe::egui::Vec2,
+    text_size: eframe::egui::Vec2,
+) -> eframe::egui::Vec2 {
+    let direction = guide_offset.normalized();
+    let text_projection = (direction.x.abs() * text_size.x + direction.y.abs() * text_size.y) * 0.5;
+    direction * (16.0 + text_projection + 4.0)
+}
+
 pub fn draw_resize_overlay(
     painter: &Painter,
     viewport: Rect,
@@ -273,11 +282,16 @@ pub fn draw_resize_overlay(
                 [frame[3] + width_offset, frame[2] + width_offset],
                 Stroke::new(1.0, guide_color),
             );
-            painter.text(
-                width_midpoint + width_offset * 2.0,
-                eframe::egui::Align2::CENTER_CENTER,
+            let width_label = painter.layout_no_wrap(
                 format!("{:.3} m", max.x - min.x),
                 font.clone(),
+                guide_color,
+            );
+            let width_label_position =
+                width_midpoint + label_offset_from_guide(width_offset, width_label.size());
+            painter.galley(
+                width_label_position - width_label.size() * 0.5,
+                width_label,
                 guide_color,
             );
             let height_midpoint = pos2(
@@ -289,11 +303,13 @@ pub fn draw_resize_overlay(
                 [frame[2] + height_offset, frame[1] + height_offset],
                 Stroke::new(1.0, guide_color),
             );
-            painter.text(
-                height_midpoint + height_offset * 2.0,
-                eframe::egui::Align2::CENTER_CENTER,
-                format!("{:.3} m", max.y - min.y),
-                font,
+            let height_label =
+                painter.layout_no_wrap(format!("{:.3} m", max.y - min.y), font, guide_color);
+            let height_label_position =
+                height_midpoint + label_offset_from_guide(height_offset, height_label.size());
+            painter.galley(
+                height_label_position - height_label.size() * 0.5,
+                height_label,
                 guide_color,
             );
         }
@@ -764,14 +780,18 @@ mod tests {
         let offset = outward_guide_offset(center, guide_midpoint);
         assert!((offset.length() - 16.0).abs() < 0.0001);
         assert!(offset.x > 0.0 && offset.y > 0.0);
-        let label_position = guide_midpoint + offset * 2.0;
-        assert!(label_position.x > guide_midpoint.x);
-        assert!(label_position.y > guide_midpoint.y);
-        assert!(label_position.distance(guide_midpoint) > 12.0);
         assert_eq!(
             outward_guide_offset(center, center),
             eframe::egui::vec2(0.0, 16.0)
         );
+
+        let text_size = eframe::egui::vec2(40.0, 10.0);
+        let vertical = label_offset_from_guide(eframe::egui::vec2(16.0, 0.0), text_size);
+        assert_eq!(vertical, eframe::egui::vec2(40.0, 0.0));
+        assert!(vertical.x - text_size.x * 0.5 >= 16.0 + 4.0);
+        let horizontal = label_offset_from_guide(eframe::egui::vec2(0.0, 16.0), text_size);
+        assert_eq!(horizontal, eframe::egui::vec2(0.0, 25.0));
+        assert!(horizontal.y - text_size.y * 0.5 >= 16.0 + 4.0);
     }
 
     #[test]
