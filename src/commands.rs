@@ -18,14 +18,16 @@ impl History {
     }
 
     pub fn undo(&mut self, current: &Scene) -> Option<Scene> {
-        let previous = self.undo.pop()?;
+        let mut previous = self.undo.pop()?;
         self.redo.push(current.clone());
+        previous.copy_settings_from(current);
         Some(previous)
     }
 
     pub fn redo(&mut self, current: &Scene) -> Option<Scene> {
-        let next = self.redo.pop()?;
+        let mut next = self.redo.pop()?;
         self.undo.push(current.clone());
+        next.copy_settings_from(current);
         Some(next)
     }
 
@@ -69,5 +71,57 @@ mod tests {
         history.clear();
         assert!(!history.can_undo());
         assert!(!history.can_redo());
+    }
+
+    #[test]
+    fn undo_and_redo_preserve_current_settings() {
+        let first = Scene {
+            name: "First".into(),
+            ..Scene::default()
+        };
+        let current = Scene {
+            name: "Current".into(),
+            kill_radius: None,
+            solver_iterations: 17,
+            substeps: 3,
+            length_unit: 2.5,
+            num_internal_pgs_iterations: 4,
+            num_internal_stabilization_iterations: 5,
+            max_ccd_substeps: 6,
+            normalized_prediction_distance: 0.02,
+            normalized_allowed_linear_error: 0.003,
+            ..Scene::default()
+        };
+        let mut history = History::default();
+        history.record(&first);
+
+        let undone = history.undo(&current).unwrap();
+        assert_eq!(undone.name, "First");
+        let redone = history.redo(&undone).unwrap();
+        assert_eq!(redone.name, "Current");
+
+        for restored in [&undone, &redone] {
+            assert_eq!(restored.kill_radius, current.kill_radius);
+            assert_eq!(restored.solver_iterations, current.solver_iterations);
+            assert_eq!(restored.substeps, current.substeps);
+            assert_eq!(restored.length_unit, current.length_unit);
+            assert_eq!(
+                restored.num_internal_pgs_iterations,
+                current.num_internal_pgs_iterations
+            );
+            assert_eq!(
+                restored.num_internal_stabilization_iterations,
+                current.num_internal_stabilization_iterations
+            );
+            assert_eq!(restored.max_ccd_substeps, current.max_ccd_substeps);
+            assert_eq!(
+                restored.normalized_prediction_distance,
+                current.normalized_prediction_distance
+            );
+            assert_eq!(
+                restored.normalized_allowed_linear_error,
+                current.normalized_allowed_linear_error
+            );
+        }
     }
 }

@@ -500,6 +500,18 @@ impl Default for Scene {
 }
 
 impl Scene {
+    pub fn copy_settings_from(&mut self, other: &Self) {
+        self.kill_radius = other.kill_radius;
+        self.solver_iterations = other.solver_iterations;
+        self.substeps = other.substeps;
+        self.length_unit = other.length_unit;
+        self.num_internal_pgs_iterations = other.num_internal_pgs_iterations;
+        self.num_internal_stabilization_iterations = other.num_internal_stabilization_iterations;
+        self.max_ccd_substeps = other.max_ccd_substeps;
+        self.normalized_prediction_distance = other.normalized_prediction_distance;
+        self.normalized_allowed_linear_error = other.normalized_allowed_linear_error;
+    }
+
     pub fn body(&self, id: ObjectId) -> Option<&Body> {
         self.bodies.iter().find(|body| body.id == id)
     }

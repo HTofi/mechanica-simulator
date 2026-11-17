@@ -1636,7 +1636,6 @@ impl SandboxApp {
                     ui.color_edit_button_srgba_unmultiplied(&mut self.button_color_draft);
                 });
                 ui.separator();
-                let previous = self.scene.clone();
                 let mut scene_changed = false;
                 ui.label("Physics accuracy");
                 ui.horizontal(|ui| {
@@ -1764,7 +1763,6 @@ impl SandboxApp {
                     }
                 }
                 if scene_changed {
-                    self.history.record(&previous);
                     self.dirty = true;
                     self.preferred_solver_iterations = self.scene.solver_iterations;
                     self.preferred_substeps = self.scene.substeps;
