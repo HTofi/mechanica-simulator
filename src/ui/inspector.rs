@@ -209,8 +209,8 @@ pub fn show(
                 result.changed |= ui
                     .add(
                         DragValue::new(&mut body.density)
-                            .speed(0.05)
-                            .range(0.01..=100.0)
+                            .speed(10.0)
+                            .range(10.0..=100000.0)
                             .suffix(" kg/m²"),
                     )
                     .changed();

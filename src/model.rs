@@ -227,7 +227,7 @@ impl Body {
             rotation: 0.0,
             linear_velocity: Vec2::ZERO,
             angular_velocity: 0.0,
-            density: 1.0,
+            density: 1000.0,
             friction: 0.5,
             restitution: 0.1,
             color: [83, 156, 214, 255],
@@ -1156,6 +1156,7 @@ mod tests {
             },
             Vec2::ZERO,
         );
+        assert_eq!(body.density, 1000.0);
         body.set_mass(6.0);
         assert!((body.density - 3.0).abs() < 0.00001);
         assert!((body.mass() - 6.0).abs() < 0.00001);

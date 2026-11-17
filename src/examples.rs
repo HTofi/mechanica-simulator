@@ -195,6 +195,16 @@ pub fn fluid_stress() -> Scene {
     fluid_tank_scene("Fluid Stress Test", 8.0, 6.0, 5.6, 12)
 }
 
+pub fn fluid_ground() -> Scene {
+    let mut scene = blank();
+    scene.name = "Fluid Ground".into();
+    let mut fluid =
+        FluidRegion::from_rect(scene.next_id(), Vec2::new(-2.0, 0.5), Vec2::new(2.0, 2.5)).unwrap();
+    fluid.name = "Water".into();
+    scene.fluids.push(fluid);
+    scene
+}
+
 fn fluid_tank_scene(
     name: &str,
     width: f32,
@@ -323,6 +333,7 @@ mod tests {
             motorized_wheel(),
             spring(),
             fluid_tank(),
+            fluid_ground(),
             fluid_stress(),
             stress(),
         ] {
