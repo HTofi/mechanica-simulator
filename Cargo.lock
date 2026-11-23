@@ -3069,8 +3069,6 @@ dependencies = [
 [[package]]
 name = "salva2d"
 version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "550117e1edacde32accefc04d671aa0d85c7341b29bb92e821a7a9e27baa9c50"
 dependencies = [
  "approx",
  "bitflags 2.13.2",

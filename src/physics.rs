@@ -1585,6 +1585,48 @@ mod tests {
     }
 
     #[test]
+    fn rotating_fluid_boundaries_use_world_space_velocities() {
+        let mut scene = Scene {
+            gravity: Vec2::ZERO,
+            substeps: 1,
+            fluid_boundary_force_coefficient: 0.0,
+            ..Scene::default()
+        };
+        let mut body = Body::new(
+            1,
+            Shape::Box {
+                half_extents: Vec2::new(0.6, 0.4),
+            },
+            Vec2::new(-20.0, 5.0),
+        );
+        body.rotation = 0.7;
+        body.angular_velocity = 3.0;
+        scene.bodies.push(body);
+        scene.fluids.push(
+            crate::model::FluidRegion::from_rect(2, Vec2::new(-21.0, 4.0), Vec2::new(-19.0, 6.0))
+                .unwrap(),
+        );
+        let mut physics = Physics::new(&scene);
+        physics.step(&mut scene, None);
+
+        let collider = physics.colliders[&1];
+        let entry = &physics.fluids.coupling.entries[&collider];
+        let boundary = physics
+            .fluids
+            .liquid_world
+            .boundaries()
+            .get(entry.boundary)
+            .unwrap();
+        let body = physics.rigid_body(1).unwrap();
+        assert!(!boundary.positions.is_empty());
+        for (position, velocity) in boundary.positions.iter().zip(&boundary.velocities) {
+            let expected = body.velocity_at_point(vector(salva_vec2(*position)));
+            assert!((velocity.x - expected.x).abs() < 1.0e-4);
+            assert!((velocity.y - expected.y).abs() < 1.0e-4);
+        }
+    }
+
+    #[test]
     fn clock_limits_catch_up() {
         let mut clock = SimulationClock::default();
         let mut steps = 0;
