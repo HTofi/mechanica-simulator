@@ -440,33 +440,33 @@ impl FluidRegion {
         particle_radius: f32,
     ) -> Result<Self, String> {
         if !particle_radius.is_finite() || particle_radius <= 0.0 {
-            return Err("Fluid particle radius must be positive and finite".into());
+            return Err("Liquid particle radius must be positive and finite".into());
         }
         if !min.is_finite() || !max.is_finite() {
-            return Err("Fluid region bounds must be finite".into());
+            return Err("Liquid region bounds must be finite".into());
         }
         if min.x > max.x || min.y > max.y {
-            return Err("Fluid region bounds must not be reversed".into());
+            return Err("Liquid region bounds must not be reversed".into());
         }
 
         let spacing = 2.0 * particle_radius;
         let width = max.x - min.x;
         let height = max.y - min.y;
         if !width.is_finite() || !height.is_finite() {
-            return Err("Fluid region dimensions must be finite".into());
+            return Err("Liquid region dimensions must be finite".into());
         }
         if width < spacing || height < spacing {
-            return Err("Fluid region must fit at least one particle".into());
+            return Err("Liquid region must fit at least one particle".into());
         }
 
         let columns = (width / spacing).floor() as usize;
         let rows = (height / spacing).floor() as usize;
         let particle_count = columns
             .checked_mul(rows)
-            .ok_or_else(|| "Fluid region has too many particles".to_string())?;
+            .ok_or_else(|| "Liquid region has too many particles".to_string())?;
         if particle_count > MAX_FLUID_PARTICLES_PER_REGION {
             return Err(format!(
-                "Fluid region cannot exceed {MAX_FLUID_PARTICLES_PER_REGION} particles"
+                "Liquid region cannot exceed {MAX_FLUID_PARTICLES_PER_REGION} particles"
             ));
         }
 
@@ -487,7 +487,7 @@ impl FluidRegion {
 
         Ok(Self {
             id,
-            name: "Fluid".into(),
+            name: "Liquid".into(),
             density: 1000.0,
             viscosity: DEFAULT_FLUID_VISCOSITY,
             color: [60, 140, 240, 220],
@@ -870,12 +870,12 @@ impl Scene {
         if !self.fluid_particle_radius.is_finite()
             || !(0.005..=1.0).contains(&self.fluid_particle_radius)
         {
-            return Err("Fluid particle radius must be between 0.005 and 1 m".into());
+            return Err("Liquid particle radius must be between 0.005 and 1 m".into());
         }
         if !self.fluid_boundary_force_coefficient.is_finite()
             || !(0.0..=1.0).contains(&self.fluid_boundary_force_coefficient)
         {
-            return Err("Fluid boundary force coefficient must be between 0 and 1".into());
+            return Err("Liquid boundary force coefficient must be between 0 and 1".into());
         }
         for (index, body) in self.bodies.iter().enumerate() {
             body.validate()?;
@@ -992,14 +992,14 @@ impl Scene {
                 return Err(format!("Duplicate object ID {}", fluid.id));
             }
             if !fluid.density.is_finite() || fluid.density <= 0.0 {
-                return Err(format!("Fluid {} must have positive density", fluid.id));
+                return Err(format!("Liquid {} must have positive density", fluid.id));
             }
             if !fluid.viscosity.is_finite() || !(0.0..=10.0).contains(&fluid.viscosity) {
-                return Err(format!("Fluid {} has invalid viscosity", fluid.id));
+                return Err(format!("Liquid {} has invalid viscosity", fluid.id));
             }
             if fluid.particles.len() > MAX_FLUID_PARTICLES_PER_REGION {
                 return Err(format!(
-                    "Fluid {} exceeds {MAX_FLUID_PARTICLES_PER_REGION} particles",
+                    "Liquid {} exceeds {MAX_FLUID_PARTICLES_PER_REGION} particles",
                     fluid.id
                 ));
             }
@@ -1009,14 +1009,14 @@ impl Scene {
                 .any(|particle| !particle.position.is_finite() || !particle.velocity.is_finite())
             {
                 return Err(format!(
-                    "Fluid {} has a non-finite particle position or velocity",
+                    "Liquid {} has a non-finite particle position or velocity",
                     fluid.id
                 ));
             }
             total_fluid_particles = total_fluid_particles.saturating_add(fluid.particles.len());
             if total_fluid_particles > MAX_FLUID_PARTICLES {
                 return Err(format!(
-                    "Scene cannot exceed {MAX_FLUID_PARTICLES} fluid particles"
+                    "Scene cannot exceed {MAX_FLUID_PARTICLES} liquid particles"
                 ));
             }
         }
@@ -2212,7 +2212,7 @@ mod tests {
     fn fluid_region_from_rect_builds_a_centered_particle_grid() {
         let region = FluidRegion::from_rect(7, Vec2::new(-1.0, 2.0), Vec2::new(-0.5, 2.4)).unwrap();
         assert_eq!(region.id, 7);
-        assert_eq!(region.name, "Fluid");
+        assert_eq!(region.name, "Liquid");
         assert_eq!(region.density, 1000.0);
         assert_eq!(region.viscosity, DEFAULT_FLUID_VISCOSITY);
         assert_eq!(region.color, [60, 140, 240, 220]);
@@ -2356,7 +2356,7 @@ mod tests {
     fn scene_fluid_particle_cap_is_validated() {
         let fluid_with_particles = |id, count| FluidRegion {
             id,
-            name: "Fluid".into(),
+            name: "Liquid".into(),
             density: 1000.0,
             viscosity: DEFAULT_FLUID_VISCOSITY,
             color: [60, 140, 240, 220],

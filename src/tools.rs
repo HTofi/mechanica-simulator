@@ -34,7 +34,7 @@ impl Tool {
             Self::Resize => "Resize",
             Self::Box => "Box",
             Self::Circle => "Circle",
-            Self::Fluid => "Fluid",
+            Self::Fluid => "Liquid",
             Self::Polygon => "Polygon",
             Self::Axle => "Axle",
             Self::Spring => "Spring",

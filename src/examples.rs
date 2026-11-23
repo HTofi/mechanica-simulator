@@ -188,16 +188,16 @@ pub fn spring() -> Scene {
 }
 
 pub fn fluid_tank() -> Scene {
-    fluid_tank_scene("Fluid Tank", 5.0, 2.4, 2.2, 2)
+    fluid_tank_scene("Liquid Tank", 5.0, 2.4, 2.2, 2)
 }
 
 pub fn fluid_stress() -> Scene {
-    fluid_tank_scene("Fluid Stress Test", 8.0, 6.0, 5.6, 12)
+    fluid_tank_scene("Liquid Stress Test", 8.0, 6.0, 5.6, 12)
 }
 
 pub fn fluid_ground() -> Scene {
     let mut scene = blank();
-    scene.name = "Fluid Ground".into();
+    scene.name = "Liquid Ground".into();
     let mut fluid =
         FluidRegion::from_rect(scene.next_id(), Vec2::new(-2.0, 0.5), Vec2::new(2.0, 2.5)).unwrap();
     fluid.name = "Water".into();

@@ -300,7 +300,7 @@ pub fn show(
         if !scene.fluids.is_empty() {
             ui.add_space(12.0);
             ui.separator();
-            ui.label(RichText::new("Fluid regions").strong());
+            ui.label(RichText::new("Liquid regions").strong());
             for fluid in &mut scene.fluids {
                 ui.group(|ui| {
                     result.changed |= ui.text_edit_singleline(&mut fluid.name).changed();
@@ -328,7 +328,7 @@ pub fn show(
                             .color_edit_button_srgba_unmultiplied(&mut fluid.color)
                             .changed();
                     });
-                    if ui.button("Remove fluid").clicked() {
+                    if ui.button("Remove liquid").clicked() {
                         result.delete_fluid = Some(fluid.id);
                     }
                 });

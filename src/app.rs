@@ -700,7 +700,7 @@ impl SandboxApp {
             .sum::<usize>()
             .saturating_add(region.particles.len());
         if particle_total > MAX_FLUID_PARTICLES {
-            self.status = format!("Scene cannot exceed {MAX_FLUID_PARTICLES} fluid particles");
+            self.status = format!("Scene cannot exceed {MAX_FLUID_PARTICLES} liquid particles");
             return;
         }
         let particles = region.particles.len();
@@ -709,7 +709,7 @@ impl SandboxApp {
         self.rebuild_after_edit();
         self.tool_state.clear();
         self.tool = Tool::Select;
-        self.status = format!("Created fluid with {particles} particles");
+        self.status = format!("Created liquid with {particles} particles");
     }
 
     fn finish_joint(&mut self, second: Endpoint) {
@@ -938,7 +938,7 @@ impl SandboxApp {
                         ("Pendulum", examples::pendulum()),
                         ("Motorized wheel", examples::motorized_wheel()),
                         ("Spring", examples::spring()),
-                        ("Fluid tank", examples::fluid_tank()),
+                        ("Liquid tank", examples::fluid_tank()),
                         ("Stress test — 500 bodies", examples::stress()),
                     ] {
                         if ui.button(name).clicked() {
@@ -1821,7 +1821,7 @@ impl SandboxApp {
                     scene_changed = true;
                 }
                 ui.horizontal(|ui| {
-                    ui.label("Fluid particle radius");
+                    ui.label("Liquid particle radius");
                     scene_changed |= ui
                         .add(
                             egui::DragValue::new(&mut self.scene.fluid_particle_radius)
@@ -1830,7 +1830,7 @@ impl SandboxApp {
                                 .suffix(" m"),
                         )
                         .on_hover_text(
-                            "Set Salva particle size and future fluid grid spacing; smaller particles have less mass but cost more",
+                            "Set Salva particle size and future liquid grid spacing; smaller particles have less mass but cost more",
                         )
                         .changed();
                 });
@@ -1844,7 +1844,7 @@ impl SandboxApp {
                                 .max_decimals(2),
                         )
                         .on_hover_text(
-                            "Scale fluid impulses on rigid bodies; try 0.1–0.25 to calm light objects",
+                            "Scale liquid impulses on rigid bodies; try 0.1–0.25 to calm light objects",
                         )
                         .changed();
                 });
@@ -1910,7 +1910,7 @@ impl SandboxApp {
                     for (key, action) in [
                         (
                             "V / R / B / C / P / A / S / G / T / F",
-                            "Select / Resize / Box / Circle / Polygon / Axle / Spring / Glue / Tracer / Fluid",
+                            "Select / Resize / Box / Circle / Polygon / Axle / Spring / Glue / Tracer / Liquid",
                         ),
                         ("Space", "Play or pause"),
                         ("Ctrl+click", "Add or remove an object from the selection"),

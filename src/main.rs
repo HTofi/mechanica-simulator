@@ -53,9 +53,9 @@ fn run_benchmark() {
         "Relative cost (current defaults / stress settings): {:.2}×",
         current_ms / stress_ms
     );
-    fluid_benchmark_case("Coupled fluid tank", examples::fluid_tank());
-    fluid_benchmark_case("Coupled fluid ground", examples::fluid_ground());
-    fluid_benchmark_case("Coupled fluid stress", examples::fluid_stress());
+    fluid_benchmark_case("Coupled liquid tank", examples::fluid_tank());
+    fluid_benchmark_case("Coupled liquid ground", examples::fluid_ground());
+    fluid_benchmark_case("Coupled liquid stress", examples::fluid_stress());
 }
 
 fn fluid_benchmark_case(label: &str, mut scene: model::Scene) {
