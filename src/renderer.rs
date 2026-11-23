@@ -178,7 +178,7 @@ fn append_multi_material_contour(
     colors: &[Color32],
 ) {
     for (region_index, color) in colors.iter().enumerate() {
-        let interface = std::array::from_fn(|corner| {
+        let interface: [f32; 3] = std::array::from_fn(|corner| {
             let strongest_competitor = region_values
                 .iter()
                 .enumerate()
@@ -202,41 +202,58 @@ fn append_multi_material_contour(
     }
 }
 
-fn liquid_boundary(mesh: &Mesh) -> Vec<[Pos2; 2]> {
-    type PointKey = (i64, i64);
-    type EdgeKey = (PointKey, PointKey);
-    let key = |point: Pos2| {
-        (
-            (point.x as f64 * 1000.0).round() as i64,
-            (point.y as f64 * 1000.0).round() as i64,
-        )
-    };
-    let mut edges: HashMap<EdgeKey, (usize, [Pos2; 2])> = HashMap::new();
-    let (triangles, _) = mesh.indices.as_chunks::<3>();
-    for triangle in triangles {
-        let points = [
-            mesh.vertices[triangle[0] as usize].pos,
-            mesh.vertices[triangle[1] as usize].pos,
-            mesh.vertices[triangle[2] as usize].pos,
-        ];
-        for edge in 0..3 {
-            let segment = [points[edge], points[(edge + 1) % 3]];
-            let keys = [key(segment[0]), key(segment[1])];
-            let edge_key = if keys[0] <= keys[1] {
-                (keys[0], keys[1])
-            } else {
-                (keys[1], keys[0])
-            };
-            edges
-                .entry(edge_key)
-                .and_modify(|(count, _)| *count += 1)
-                .or_insert((1, segment));
+fn append_liquid_outline(
+    outlines: &mut Vec<[Pos2; 2]>,
+    points: [Pos2; 3],
+    values: [f32; 3],
+    region_values: &[[f32; 3]],
+    regions: &[FluidRegion],
+    selected: &[ObjectId],
+) {
+    for (region_index, region) in regions.iter().enumerate() {
+        if !selected.contains(&region.id) {
+            continue;
         }
+        let interface: [f32; 3] = std::array::from_fn(|corner| {
+            let strongest_competitor = region_values
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| *index != region_index)
+                .map(|(_, values)| values[corner])
+                .fold(f32::NEG_INFINITY, f32::max);
+            region_values[region_index][corner] - strongest_competitor
+        });
+        let mut crossings = Vec::with_capacity(2);
+        for edge in 0..3 {
+            let next = (edge + 1) % 3;
+            let inside = values[edge] >= FLUID_ISO_LEVEL;
+            let next_inside = values[next] >= FLUID_ISO_LEVEL;
+            if inside == next_inside {
+                continue;
+            }
+            let amount = (FLUID_ISO_LEVEL - values[edge]) / (values[next] - values[edge]);
+            crossings.push((
+                points[edge] + (points[next] - points[edge]) * amount,
+                interface[edge] + (interface[next] - interface[edge]) * amount,
+            ));
+        }
+        if crossings.len() != 2 {
+            continue;
+        }
+        let (mut start, start_interface) = crossings[0];
+        let (mut end, end_interface) = crossings[1];
+        if start_interface < 0.0 && end_interface < 0.0 {
+            continue;
+        }
+        if start_interface < 0.0 {
+            let amount = start_interface / (start_interface - end_interface);
+            start = start + (end - start) * amount;
+        } else if end_interface < 0.0 {
+            let amount = end_interface / (end_interface - start_interface);
+            end = end + (start - end) * amount;
+        }
+        outlines.push([start, end]);
     }
-    edges
-        .into_values()
-        .filter_map(|(count, segment)| (count == 1).then_some(segment))
-        .collect()
 }
 #[cfg(test)]
 fn fluid_mesh(
@@ -311,6 +328,7 @@ fn fluid_mesh_with_selection(
         })
         .collect();
     let mut region_meshes = vec![Mesh::default(); regions.len()];
+    let mut outlines = Vec::new();
     for row in 0..rows - 1 {
         for column in 0..columns - 1 {
             let top_left = row * columns + column;
@@ -345,6 +363,14 @@ fn fluid_mesh_with_selection(
                 &first_values,
                 &colors,
             );
+            append_liquid_outline(
+                &mut outlines,
+                [points[0], points[1], points[2]],
+                [values[0], values[1], values[2]],
+                &first_values,
+                regions,
+                selected,
+            );
             let second_values: Vec<_> = region_fields
                 .iter()
                 .map(|field| [field[top_left], field[bottom_right], field[bottom_left]])
@@ -356,14 +382,18 @@ fn fluid_mesh_with_selection(
                 &second_values,
                 &colors,
             );
+            append_liquid_outline(
+                &mut outlines,
+                [points[0], points[2], points[3]],
+                [values[0], values[2], values[3]],
+                &second_values,
+                regions,
+                selected,
+            );
         }
     }
     let mut mesh = Mesh::default();
-    let mut outlines = Vec::new();
-    for (region, region_mesh) in regions.iter().zip(region_meshes) {
-        if selected.contains(&region.id) {
-            outlines.extend(liquid_boundary(&region_mesh));
-        }
+    for region_mesh in region_meshes {
         let base = mesh.vertices.len() as u32;
         mesh.vertices.extend(region_mesh.vertices);
         mesh.indices
@@ -1134,6 +1164,26 @@ mod tests {
             mesh.indices
                 .extend(part.indices.into_iter().map(|index| base + index));
         }
+    }
+
+    #[test]
+    fn liquid_outline_ignores_fully_interior_triangles() {
+        let region = FluidRegion::from_rect(1, Vec2::ZERO, Vec2::new(0.16, 0.16)).unwrap();
+        let regions = [region];
+        let points = [pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(0.0, 10.0)];
+        let mut outlines = Vec::new();
+        append_liquid_outline(&mut outlines, points, [1.0; 3], &[[1.0; 3]], &regions, &[1]);
+        assert!(outlines.is_empty());
+
+        append_liquid_outline(
+            &mut outlines,
+            points,
+            [0.0, 1.0, 1.0],
+            &[[0.0, 1.0, 1.0]],
+            &regions,
+            &[1],
+        );
+        assert_eq!(outlines.len(), 1);
     }
 
     #[test]
