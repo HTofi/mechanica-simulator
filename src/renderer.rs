@@ -7,6 +7,8 @@ use crate::tools::{ResizeHandle, Tool, ToolState};
 use crate::traces::{TraceSession, faded_color};
 use eframe::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape as EguiShape, Stroke, pos2};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 const GRID: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 110);
 const AXIS: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 190);
@@ -47,6 +49,66 @@ fn mix_color(a: Color32, b: Color32, amount: f32) -> Color32 {
 pub struct TrailView<'a> {
     pub traces: &'a HashMap<ObjectId, TraceSession>,
     pub time: f64,
+}
+
+type LiquidCacheKey = ([u32; 4], [u32; 3], u32, Vec<ObjectId>, u64);
+
+#[derive(Default)]
+pub struct LiquidSurfaceCache {
+    key: Option<LiquidCacheKey>,
+    mesh: Option<Arc<Mesh>>,
+    outlines: Vec<[Pos2; 2]>,
+}
+
+impl LiquidSurfaceCache {
+    fn surface(
+        &mut self,
+        viewport: Rect,
+        camera: Camera,
+        regions: &[FluidRegion],
+        particle_radius_meters: f32,
+        selected: &[ObjectId],
+    ) -> (Arc<Mesh>, Vec<[Pos2; 2]>) {
+        let mut regions_hash = std::collections::hash_map::DefaultHasher::new();
+        for region in regions {
+            region.id.hash(&mut regions_hash);
+            region.color.hash(&mut regions_hash);
+            region.particles.len().hash(&mut regions_hash);
+            for particle in &region.particles {
+                particle.position.x.to_bits().hash(&mut regions_hash);
+                particle.position.y.to_bits().hash(&mut regions_hash);
+            }
+        }
+        let key = (
+            [
+                viewport.left().to_bits(),
+                viewport.top().to_bits(),
+                viewport.right().to_bits(),
+                viewport.bottom().to_bits(),
+            ],
+            [
+                camera.center.x.to_bits(),
+                camera.center.y.to_bits(),
+                camera.pixels_per_meter.to_bits(),
+            ],
+            particle_radius_meters.to_bits(),
+            selected.to_vec(),
+            regions_hash.finish(),
+        );
+        if self.key.as_ref() != Some(&key) {
+            let (mesh, outlines) = fluid_mesh_with_selection(
+                viewport,
+                camera,
+                regions,
+                particle_radius_meters,
+                selected,
+            );
+            self.key = Some(key);
+            self.mesh = Some(Arc::new(mesh));
+            self.outlines = outlines;
+        }
+        (self.mesh.as_ref().unwrap().clone(), self.outlines.clone())
+    }
 }
 
 const FLUID_ISO_LEVEL: f32 = 0.35;
@@ -436,11 +498,8 @@ pub fn draw_scene(
     scene: &Scene,
     trails: TrailView<'_>,
     selected: &[ObjectId],
-    show_grid: bool,
+    liquid_cache: Option<&mut LiquidSurfaceCache>,
 ) {
-    if show_grid {
-        draw_grid(painter, viewport, camera);
-    }
     if let Some(radius) = scene.kill_radius {
         painter.circle_stroke(
             camera.world_to_screen(viewport, Vec2::ZERO),
@@ -448,13 +507,24 @@ pub fn draw_scene(
             Stroke::new(1.5, Color32::from_rgb(91, 73, 71)),
         );
     }
-    let (mesh, liquid_outlines) = fluid_mesh_with_selection(
-        viewport,
-        camera,
-        &scene.fluids,
-        scene.fluid_particle_radius,
-        selected,
-    );
+    let (mesh, liquid_outlines) = if let Some(cache) = liquid_cache {
+        cache.surface(
+            viewport,
+            camera,
+            &scene.fluids,
+            scene.fluid_particle_radius,
+            selected,
+        )
+    } else {
+        let (mesh, outlines) = fluid_mesh_with_selection(
+            viewport,
+            camera,
+            &scene.fluids,
+            scene.fluid_particle_radius,
+            selected,
+        );
+        (Arc::new(mesh), outlines)
+    };
     if !mesh.indices.is_empty() {
         painter.add(EguiShape::mesh(mesh));
     }
@@ -965,7 +1035,7 @@ fn grid_coordinates(viewport: Rect, camera: Camera) -> GridCoordinates {
     }
 }
 
-fn draw_grid(painter: &Painter, viewport: Rect, camera: Camera) {
+pub fn draw_grid(painter: &Painter, viewport: Rect, camera: Camera) {
     let GridCoordinates {
         vertical,
         horizontal,
@@ -1191,6 +1261,26 @@ mod tests {
             mesh.indices
                 .extend(part.indices.into_iter().map(|index| base + index));
         }
+    }
+
+    #[test]
+    fn liquid_surface_cache_reuses_and_invalidates_mesh() {
+        let viewport = Rect::from_min_size(Pos2::ZERO, eframe::egui::vec2(400.0, 300.0));
+        let camera = Camera::from(crate::model::CameraState {
+            center: Vec2::ZERO,
+            pixels_per_meter: 100.0,
+        });
+        let mut regions = [FluidRegion::from_rect(1, Vec2::ZERO, Vec2::new(0.4, 0.4)).unwrap()];
+        let mut cache = LiquidSurfaceCache::default();
+        let (first, _) = cache.surface(viewport, camera, &regions, 0.08, &[]);
+        let (second, _) = cache.surface(viewport, camera, &regions, 0.08, &[]);
+        assert!(Arc::ptr_eq(&first, &second));
+
+        regions[0].particles[0].position.x += 0.1;
+        let (moved, _) = cache.surface(viewport, camera, &regions, 0.08, &[]);
+        assert!(!Arc::ptr_eq(&first, &moved));
+        let (selected, _) = cache.surface(viewport, camera, &regions, 0.08, &[1]);
+        assert!(!Arc::ptr_eq(&moved, &selected));
     }
 
     #[test]

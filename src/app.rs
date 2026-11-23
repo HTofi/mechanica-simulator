@@ -62,6 +62,7 @@ pub struct SandboxApp {
     history: History,
     plots: HashMap<ObjectId, PlotSession>,
     traces: HashMap<ObjectId, TraceSession>,
+    liquid_cache: renderer::LiquidSurfaceCache,
     preferred_solver_iterations: u32,
     preferred_substeps: u32,
     preferred_length_unit: f32,
@@ -101,6 +102,7 @@ pub struct SandboxApp {
     pending: Option<PendingAction>,
     last_frame: Instant,
     last_recovery: Instant,
+    last_title: String,
     fps: f32,
 }
 
@@ -135,6 +137,7 @@ impl SandboxApp {
             history: History::default(),
             plots: HashMap::new(),
             traces,
+            liquid_cache: renderer::LiquidSurfaceCache::default(),
             preferred_solver_iterations: preferences.solver_iterations,
             preferred_substeps: preferences.substeps,
             preferred_length_unit: preferences.length_unit,
@@ -180,6 +183,7 @@ impl SandboxApp {
             pending: None,
             last_frame: Instant::now(),
             last_recovery: Instant::now(),
+            last_title: String::new(),
             fps: 60.0,
         }
     }
@@ -1394,6 +1398,10 @@ impl SandboxApp {
             self.scene.sky_top,
             self.scene.sky_bottom,
         );
+        if self.show_grid {
+            renderer::draw_grid(&painter, viewport, self.camera);
+        }
+        let liquid_cache = (!self.running).then_some(&mut self.liquid_cache);
         renderer::draw_scene(
             &painter,
             viewport,
@@ -1404,7 +1412,7 @@ impl SandboxApp {
                 time: self.clock.simulation_time,
             },
             &self.selected,
-            self.show_grid,
+            liquid_cache,
         );
         let selection_preview = self.selection_drag.as_ref().map(|selection| ToolState {
             start: Some(selection.start),
@@ -1982,7 +1990,7 @@ impl SandboxApp {
                 egui::Grid::new("shortcuts").num_columns(2).show(ui, |ui| {
                     for (key, action) in [
                         (
-                            "V / R / B / C / P / A / S / G / T / F",
+                            "V / R / B / C / P / A / S / G / T / L",
                             "Select / Resize / Box / Circle / Polygon / Axle / Spring / Glue / Tracer / Liquid",
                         ),
                         ("Space", "Play or pause"),
@@ -2105,7 +2113,10 @@ impl eframe::App for SandboxApp {
             self.scene.name,
             if self.dirty { " *" } else { "" }
         );
-        context.send_viewport_cmd(ViewportCommand::Title(title));
+        if self.last_title != title {
+            context.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            self.last_title = title;
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -2274,6 +2285,7 @@ mod tests {
             history: History::default(),
             plots: HashMap::new(),
             traces: HashMap::new(),
+            liquid_cache: renderer::LiquidSurfaceCache::default(),
             preferred_solver_iterations: defaults.solver_iterations,
             preferred_substeps: defaults.substeps,
             preferred_length_unit: defaults.length_unit,
@@ -2317,6 +2329,7 @@ mod tests {
             pending: None,
             last_frame: Instant::now(),
             last_recovery: Instant::now(),
+            last_title: String::new(),
             fps: 60.0,
         }
     }
