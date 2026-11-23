@@ -307,6 +307,59 @@ impl Physics {
         }
     }
 
+    fn collide_fluids_with_large_static(&mut self, particle_radius: f32) {
+        let colliders: Vec<_> = self
+            .large_static
+            .iter()
+            .filter_map(|id| self.colliders.get(id))
+            .filter_map(|handle| self.world.colliders.get(*handle))
+            .map(|collider| {
+                let aabb = collider
+                    .shape()
+                    .compute_aabb(collider.position())
+                    .loosened(particle_radius);
+                (collider, aabb)
+            })
+            .collect();
+        for fluid in self.fluids.liquid_world.fluids_mut().values_mut() {
+            for index in 0..fluid.positions.len() {
+                if fluid.deleted_particles_mask()[index] {
+                    continue;
+                }
+                for (collider, aabb) in &colliders {
+                    let position = fluid.positions[index];
+                    let rapier_position = vector(salva_vec2(position));
+                    if !aabb.contains_local_point(rapier_position) {
+                        continue;
+                    }
+                    let (projection, _) = collider
+                        .shape()
+                        .project_point_and_get_feature(collider.position(), rapier_position);
+                    let projected = SalvaVector::new(projection.point.x, projection.point.y);
+                    let offset = position - projected;
+                    let distance = offset.norm();
+                    if distance <= f32::EPSILON {
+                        continue;
+                    }
+                    let direction = offset / distance;
+                    let (normal, signed_distance) = if projection.is_inside {
+                        (-direction, -distance)
+                    } else {
+                        (direction, distance)
+                    };
+                    if signed_distance >= particle_radius {
+                        continue;
+                    }
+                    fluid.positions[index] = projected + normal * particle_radius;
+                    let normal_speed = fluid.velocities[index].dot(&normal);
+                    if normal_speed < 0.0 {
+                        fluid.velocities[index] -= normal * normal_speed;
+                    }
+                }
+            }
+        }
+    }
+
     pub fn step(&mut self, scene: &mut Scene, mouse_drag: Option<MouseDrag>) -> usize {
         self.previous.clone_from(&self.current);
         self.fluid_previous.clone_from(&self.fluid_current);
@@ -341,6 +394,7 @@ impl Physics {
                     &self.world.colliders,
                     &mut self.world.bodies,
                 );
+                self.collide_fluids_with_large_static(scene.fluid_particle_radius);
             }
         }
         for (id, handle) in &self.handles {
@@ -1336,6 +1390,80 @@ mod tests {
                 .all(|particle| particle.position.is_finite() && particle.position.y > -0.2),
             "minimum y {min_y}"
         );
+    }
+
+    #[test]
+    fn ground_projection_recovers_particles_below_the_surface() {
+        let scene = crate::examples::fluid_ground();
+        let mut physics = Physics::new(&scene);
+        let handle = physics.fluid_handles[&2];
+        {
+            let fluid = physics
+                .fluids
+                .liquid_world
+                .fluids_mut()
+                .get_mut(handle)
+                .unwrap();
+            fluid.positions[0] = SalvaVector::new(0.0, -1.0);
+            fluid.velocities[0] = SalvaVector::new(0.0, -2.0);
+        }
+
+        physics.collide_fluids_with_large_static(scene.fluid_particle_radius);
+
+        let fluid = physics.fluids.liquid_world.fluids().get(handle).unwrap();
+        assert!(
+            (fluid.positions[0].y - scene.fluid_particle_radius).abs() < 1.0e-5,
+            "projected position {}",
+            fluid.positions[0]
+        );
+        assert_eq!(fluid.velocities[0].y, 0.0);
+    }
+
+    #[test]
+    fn fluid_spilling_from_a_container_stays_on_the_ground() {
+        let mut scene = crate::examples::blank();
+        for (id, half_extents, position) in [
+            (2, Vec2::new(1.0, 0.15), Vec2::new(0.0, 0.15)),
+            (3, Vec2::new(0.15, 0.75), Vec2::new(-0.85, 0.9)),
+            (4, Vec2::new(0.15, 0.75), Vec2::new(0.85, 0.9)),
+        ] {
+            let mut body = Body::new(id, Shape::Box { half_extents }, position);
+            body.body_type = BodyType::Static;
+            scene.bodies.push(body);
+        }
+        scene.fluids.push(
+            crate::model::FluidRegion::from_rect(
+                scene.next_id(),
+                Vec2::new(-0.6, 0.5),
+                Vec2::new(0.6, 1.4),
+            )
+            .unwrap(),
+        );
+        let mut physics = Physics::new(&scene);
+        for _ in 0..60 {
+            physics.step(&mut scene, None);
+        }
+        physics.sync_scene(&mut scene, 1.0);
+
+        scene.bodies.retain(|body| body.id != 3 && body.id != 4);
+        physics.rebuild(&scene);
+        for _ in 0..240 {
+            physics.step(&mut scene, None);
+        }
+        physics.sync_scene(&mut scene, 1.0);
+
+        let min_y = scene.fluids[0]
+            .particles
+            .iter()
+            .map(|particle| particle.position.y)
+            .fold(f32::INFINITY, f32::min);
+        let max_abs_x = scene.fluids[0]
+            .particles
+            .iter()
+            .map(|particle| particle.position.x.abs())
+            .fold(0.0, f32::max);
+        assert!(max_abs_x > 1.2, "fluid did not leave the container");
+        assert!(min_y > -0.2, "spilled particles tunneled to y {min_y}");
     }
 
     #[test]
