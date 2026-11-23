@@ -8,7 +8,7 @@ Deferred: nonrectangular fluid regions, emitters, fluid selection/duplication/re
 
 ## Approved architecture
 
-- Stable Rust/Cargo; native `eframe`/`egui` UI; `rapier2d` rigid-body physics; `salva2d` particle fluids with Rapier coupling; Serde JSON scene documents; `rfd` native file dialogs. Salva 0.11 is vendored under `vendor/salva2d` through `[patch.crates-io]` for a targeted rotating-boundary velocity fix.
+- Stable Rust/Cargo; native `eframe`/`egui` UI; `rapier2d` rigid-body physics; `salva2d` particle fluids with Rapier coupling; Serde JSON scene documents; `rfd` native file dialogs. Salva 0.11 is vendored under `vendor/salva2d` through `[patch.crates-io]` for a targeted rotating-boundary velocity fix. Upstream report: [dimforge/salva#74](https://github.com/dimforge/salva/issues/74); revisit the vendored patch when an upstream release resolves it.
 - Wayland is the primary Linux backend and test target. Keep X11 only as a fallback; do not remove Wayland support or force X11.
 - Y-up world coordinates in meters/kilograms/seconds, isolated from screen coordinates by `camera.rs`.
 - Fixed 120 Hz outer physics steps with bounded catch-up and interpolated rendering. Scenes select 1–16 internal substeps, 1–64 Rapier solver iterations, and a positive finite `length_unit`, serialized with defaults of 8, 8, and 1.0 for older files. `length_unit` only scales Rapier tolerances; it does not convert coordinates, gravity, or rendering. Rendering frame rate is independent of simulation speed.
