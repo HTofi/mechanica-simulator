@@ -301,12 +301,8 @@ impl Physics {
                 continue;
             };
             let points = nearby_surface_samples(body, collider, scene);
-            if let Some(entry) = self.fluids.coupling.entries.get_mut(&collider_handle)
-                && let ColliderSampling::StaticSampling(existing) = &mut entry.sampling_method
-            {
-                existing.extend(points);
-                existing.sort_by(|a, b| a.x.total_cmp(&b.x).then_with(|| a.y.total_cmp(&b.y)));
-                existing.dedup_by(|a, b| a.x == b.x && a.y == b.y);
+            if let Some(entry) = self.fluids.coupling.entries.get_mut(&collider_handle) {
+                entry.sampling_method = ColliderSampling::StaticSampling(points);
             }
         }
     }
@@ -669,17 +665,17 @@ fn nearby_surface_samples(
     }
     const MARGIN: f32 = 4.0;
     const GRID: f32 = 1.0;
+    const MAX_SPAN: f32 = 64.0;
+    let center = (min + max) * 0.5;
+    let half_span = Vec2::new(
+        ((max.x - min.x + 2.0 * MARGIN) * 0.5).min(MAX_SPAN * 0.5),
+        ((max.y - min.y + 2.0 * MARGIN) * 0.5).min(MAX_SPAN * 0.5),
+    );
+    let min = center - half_span;
+    let max = center + half_span;
     let aabb = Aabb::new(
-        SalvaVector::new(
-            (min.x - MARGIN).div_euclid(GRID) * GRID,
-            (min.y - MARGIN).div_euclid(GRID) * GRID,
-        )
-        .into(),
-        SalvaVector::new(
-            (max.x + MARGIN).div_euclid(GRID) * GRID,
-            (max.y + MARGIN).div_euclid(GRID) * GRID,
-        )
-        .into(),
+        SalvaVector::new(min.x.div_euclid(GRID) * GRID, min.y.div_euclid(GRID) * GRID).into(),
+        SalvaVector::new(max.x.div_euclid(GRID) * GRID, max.y.div_euclid(GRID) * GRID).into(),
     );
     surface_ray_sample(collider.shape(), &aabb, scene.fluid_particle_radius)
         .into_iter()
@@ -1312,9 +1308,15 @@ mod tests {
         }
         physics.refresh_large_static_sampling(&scene);
         let moved = samples(&physics);
-        assert!(moved.len() >= initial.len());
+        assert!(moved.len() < 500);
         assert!(moved.iter().any(|point| point.x > 100.0));
-        assert!(initial.iter().all(|point| moved.contains(point)));
+        for particle in &mut scene.fluids[0].particles {
+            particle.position.x += 100.0;
+        }
+        physics.refresh_large_static_sampling(&scene);
+        let distant = samples(&physics);
+        assert!(distant.len() < 500);
+        assert!(distant.iter().any(|point| point.x > 150.0));
 
         let mut scene = crate::examples::fluid_ground();
         let mut physics = Physics::new(&scene);
@@ -1334,6 +1336,32 @@ mod tests {
                 .all(|particle| particle.position.is_finite() && particle.position.y > -0.2),
             "minimum y {min_y}"
         );
+    }
+
+    #[test]
+    fn zero_viscosity_keeps_boundary_contact_active() {
+        let mut scene = crate::examples::fluid_ground();
+        scene.fluids[0].viscosity = 0.0;
+        let initial_min_y = scene.fluids[0]
+            .particles
+            .iter()
+            .map(|particle| particle.position.y)
+            .fold(f32::INFINITY, f32::min);
+        let mut physics = Physics::new(&scene);
+        assert!(!physics.fluids.coupling.entries.is_empty());
+
+        for _ in 0..60 {
+            physics.step(&mut scene, None);
+        }
+        physics.sync_scene(&mut scene, 1.0);
+        let min_y = scene.fluids[0]
+            .particles
+            .iter()
+            .map(|particle| particle.position.y)
+            .fold(f32::INFINITY, f32::min);
+        assert!(min_y < initial_min_y);
+        assert!(min_y > -0.2);
+        assert!(!physics.fluids.coupling.entries.is_empty());
     }
 
     #[test]
