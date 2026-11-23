@@ -395,8 +395,17 @@ pub struct CameraState {
 }
 
 pub const FLUID_PARTICLE_RADIUS: f32 = 0.08;
+pub const DEFAULT_FLUID_VISCOSITY: f32 = 0.05;
 pub const MAX_FLUID_PARTICLES_PER_REGION: usize = 5000;
 pub const MAX_FLUID_PARTICLES: usize = 20000;
+
+fn default_fluid_particle_radius() -> f32 {
+    FLUID_PARTICLE_RADIUS
+}
+
+fn default_fluid_viscosity() -> f32 {
+    DEFAULT_FLUID_VISCOSITY
+}
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 pub struct FluidParticle {
@@ -409,12 +418,26 @@ pub struct FluidRegion {
     pub id: ObjectId,
     pub name: String,
     pub density: f32,
+    #[serde(default = "default_fluid_viscosity")]
+    pub viscosity: f32,
     pub color: [u8; 4],
     pub particles: Vec<FluidParticle>,
 }
 
 impl FluidRegion {
     pub fn from_rect(id: ObjectId, min: Vec2, max: Vec2) -> Result<Self, String> {
+        Self::from_rect_with_radius(id, min, max, FLUID_PARTICLE_RADIUS)
+    }
+
+    pub fn from_rect_with_radius(
+        id: ObjectId,
+        min: Vec2,
+        max: Vec2,
+        particle_radius: f32,
+    ) -> Result<Self, String> {
+        if !particle_radius.is_finite() || particle_radius <= 0.0 {
+            return Err("Fluid particle radius must be positive and finite".into());
+        }
         if !min.is_finite() || !max.is_finite() {
             return Err("Fluid region bounds must be finite".into());
         }
@@ -422,7 +445,7 @@ impl FluidRegion {
             return Err("Fluid region bounds must not be reversed".into());
         }
 
-        let spacing = 2.0 * FLUID_PARTICLE_RADIUS;
+        let spacing = 2.0 * particle_radius;
         let width = max.x - min.x;
         let height = max.y - min.y;
         if !width.is_finite() || !height.is_finite() {
@@ -462,6 +485,7 @@ impl FluidRegion {
             id,
             name: "Fluid".into(),
             density: 1000.0,
+            viscosity: DEFAULT_FLUID_VISCOSITY,
             color: [60, 140, 240, 220],
             particles,
         })
@@ -497,6 +521,8 @@ pub struct Scene {
     pub normalized_prediction_distance: f32,
     #[serde(default = "default_normalized_allowed_linear_error")]
     pub normalized_allowed_linear_error: f32,
+    #[serde(default = "default_fluid_particle_radius")]
+    pub fluid_particle_radius: f32,
     pub bodies: Vec<Body>,
     #[serde(default)]
     pub joints: Vec<Joint>,
@@ -568,6 +594,7 @@ impl Default for Scene {
             max_ccd_substeps: default_max_ccd_substeps(),
             normalized_prediction_distance: default_normalized_prediction_distance(),
             normalized_allowed_linear_error: default_normalized_allowed_linear_error(),
+            fluid_particle_radius: default_fluid_particle_radius(),
             bodies: Vec::new(),
             joints: Vec::new(),
             tracers: Vec::new(),
@@ -587,6 +614,7 @@ impl Scene {
         self.max_ccd_substeps = other.max_ccd_substeps;
         self.normalized_prediction_distance = other.normalized_prediction_distance;
         self.normalized_allowed_linear_error = other.normalized_allowed_linear_error;
+        self.fluid_particle_radius = other.fluid_particle_radius;
     }
 
     pub fn body(&self, id: ObjectId) -> Option<&Body> {
@@ -831,6 +859,11 @@ impl Scene {
                 "Normalized allowed linear error must be finite and between 0 and 0.1".into(),
             );
         }
+        if !self.fluid_particle_radius.is_finite()
+            || !(0.005..=1.0).contains(&self.fluid_particle_radius)
+        {
+            return Err("Fluid particle radius must be between 0.005 and 1 m".into());
+        }
         for (index, body) in self.bodies.iter().enumerate() {
             body.validate()?;
             if self.bodies[..index].iter().any(|other| other.id == body.id) {
@@ -947,6 +980,9 @@ impl Scene {
             }
             if !fluid.density.is_finite() || fluid.density <= 0.0 {
                 return Err(format!("Fluid {} must have positive density", fluid.id));
+            }
+            if !fluid.viscosity.is_finite() || !(0.0..=10.0).contains(&fluid.viscosity) {
+                return Err(format!("Fluid {} has invalid viscosity", fluid.id));
             }
             if fluid.particles.len() > MAX_FLUID_PARTICLES_PER_REGION {
                 return Err(format!(
@@ -2165,6 +2201,7 @@ mod tests {
         assert_eq!(region.id, 7);
         assert_eq!(region.name, "Fluid");
         assert_eq!(region.density, 1000.0);
+        assert_eq!(region.viscosity, DEFAULT_FLUID_VISCOSITY);
         assert_eq!(region.color, [60, 140, 240, 220]);
         assert_eq!(region.particles.len(), 6);
         let expected = [
@@ -2179,6 +2216,13 @@ mod tests {
             assert_vec2_near(particle.position, expected_position);
             assert_eq!(particle.velocity, Vec2::ZERO);
         }
+        let fine =
+            FluidRegion::from_rect_with_radius(8, Vec2::ZERO, Vec2::new(0.08, 0.08), 0.04).unwrap();
+        assert_eq!(fine.particles.len(), 1);
+        assert_vec2_near(fine.particles[0].position, Vec2::new(0.04, 0.04));
+        assert!(
+            FluidRegion::from_rect_with_radius(9, Vec2::ZERO, Vec2::new(1.0, 1.0), 0.0).is_err()
+        );
     }
 
     #[test]
@@ -2297,6 +2341,7 @@ mod tests {
             id,
             name: "Fluid".into(),
             density: 1000.0,
+            viscosity: DEFAULT_FLUID_VISCOSITY,
             color: [60, 140, 240, 220],
             particles: vec![
                 FluidParticle {
@@ -2324,9 +2369,13 @@ mod tests {
         )
         .unwrap();
         assert!(legacy.fluids.is_empty());
+        assert_eq!(legacy.fluid_particle_radius, FLUID_PARTICLE_RADIUS);
         legacy.validate().unwrap();
 
-        let mut scene = Scene::default();
+        let mut scene = Scene {
+            fluid_particle_radius: 0.12,
+            ..Scene::default()
+        };
         let mut fluid = FluidRegion::from_rect(9, Vec2::ZERO, Vec2::new(1.0, 0.5)).unwrap();
         fluid.name = "Pool".into();
         fluid.particles[0].velocity = Vec2::new(1.5, -2.0);

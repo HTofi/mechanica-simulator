@@ -90,6 +90,7 @@ mod tests {
             max_ccd_substeps: 6,
             normalized_prediction_distance: 0.02,
             normalized_allowed_linear_error: 0.003,
+            fluid_particle_radius: 0.12,
             ..Scene::default()
         };
         let mut history = History::default();
@@ -121,6 +122,10 @@ mod tests {
             assert_eq!(
                 restored.normalized_allowed_linear_error,
                 current.normalized_allowed_linear_error
+            );
+            assert_eq!(
+                restored.fluid_particle_radius,
+                current.fluid_particle_radius
             );
         }
     }

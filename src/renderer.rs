@@ -1,7 +1,7 @@
 use crate::camera::Camera;
 use crate::model::{
-    Body, DEFAULT_AXLE_MARKER_SIZE, DEFAULT_GLUE_MARKER_SIZE, FLUID_PARTICLE_RADIUS, FluidRegion,
-    JointKind, ObjectId, Scene, Shape, Vec2, triangulate_polygon,
+    Body, DEFAULT_AXLE_MARKER_SIZE, DEFAULT_GLUE_MARKER_SIZE, FluidRegion, JointKind, ObjectId,
+    Scene, Shape, Vec2, triangulate_polygon,
 };
 use crate::tools::{ResizeHandle, Tool, ToolState};
 use crate::traces::{TraceSession, faded_color};
@@ -139,12 +139,17 @@ fn append_multi_material_contour(
     }
 }
 
-fn fluid_mesh(viewport: Rect, camera: Camera, regions: &[FluidRegion]) -> Mesh {
+fn fluid_mesh(
+    viewport: Rect,
+    camera: Camera,
+    regions: &[FluidRegion],
+    particle_radius_meters: f32,
+) -> Mesh {
     let mut mesh = Mesh::default();
     if regions.iter().all(|region| region.particles.is_empty()) {
         return mesh;
     }
-    let particle_radius = (FLUID_PARTICLE_RADIUS * camera.pixels_per_meter).max(0.25);
+    let particle_radius = (particle_radius_meters * camera.pixels_per_meter).max(0.25);
     let cell_size = (particle_radius * 0.5).max(2.5);
     let kernel_radius = (particle_radius * 4.0).max(cell_size * 2.0);
     let min_x = viewport.left() - kernel_radius;
@@ -267,7 +272,7 @@ pub fn draw_scene(
             Stroke::new(1.5, Color32::from_rgb(91, 73, 71)),
         );
     }
-    let mesh = fluid_mesh(viewport, camera, &scene.fluids);
+    let mesh = fluid_mesh(viewport, camera, &scene.fluids, scene.fluid_particle_radius);
     if !mesh.indices.is_empty() {
         painter.add(EguiShape::mesh(mesh));
     }
@@ -984,7 +989,7 @@ pub fn draw_rounded_canvas(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::FluidParticle;
+    use crate::model::{FLUID_PARTICLE_RADIUS, FluidParticle};
 
     #[test]
     fn fluid_mesh_builds_continuous_surface_and_culls_offscreen_particles() {
@@ -1009,7 +1014,12 @@ mod tests {
             });
         }
 
-        let mesh = fluid_mesh(viewport, camera, std::slice::from_ref(&region));
+        let mesh = fluid_mesh(
+            viewport,
+            camera,
+            std::slice::from_ref(&region),
+            FLUID_PARTICLE_RADIUS,
+        );
         assert!(!mesh.indices.is_empty());
         assert_eq!(mesh.indices.len() % 3, 0);
         let expected = Color32::from_rgba_unmultiplied(
@@ -1029,9 +1039,14 @@ mod tests {
             particle.position.x.abs() > 50.0 || particle.position.y.abs() > 50.0
         });
         assert!(
-            fluid_mesh(viewport, camera, std::slice::from_ref(&region))
-                .indices
-                .is_empty()
+            fluid_mesh(
+                viewport,
+                camera,
+                std::slice::from_ref(&region),
+                FLUID_PARTICLE_RADIUS
+            )
+            .indices
+            .is_empty()
         );
     }
 
@@ -1047,7 +1062,12 @@ mod tests {
             FluidRegion::from_rect(1, Vec2::ZERO, Vec2::new(diameter, diameter)).unwrap();
         region.particles[0].position = Vec2::new(0.15, 0.0);
 
-        let mesh = fluid_mesh(viewport, camera, std::slice::from_ref(&region));
+        let mesh = fluid_mesh(
+            viewport,
+            camera,
+            std::slice::from_ref(&region),
+            FLUID_PARTICLE_RADIUS,
+        );
         assert!(!mesh.indices.is_empty());
     }
 
@@ -1068,7 +1088,7 @@ mod tests {
             (first.particles[0].position + second.particles[0].position) * 0.5,
         );
 
-        let mesh = fluid_mesh(viewport, camera, &[first, second]);
+        let mesh = fluid_mesh(viewport, camera, &[first, second], FLUID_PARTICLE_RADIUS);
         assert!(!mesh.indices.is_empty());
         assert!(
             mesh.vertices
@@ -1176,7 +1196,12 @@ mod tests {
         let center = camera.world_to_screen(viewport, region.particles[0].position);
         let radius = FLUID_PARTICLE_RADIUS * camera.pixels_per_meter;
 
-        let mesh = fluid_mesh(viewport, camera, std::slice::from_ref(&region));
+        let mesh = fluid_mesh(
+            viewport,
+            camera,
+            std::slice::from_ref(&region),
+            FLUID_PARTICLE_RADIUS,
+        );
         assert!(
             mesh.vertices
                 .iter()

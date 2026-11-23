@@ -314,6 +314,14 @@ pub fn show(
                                 .suffix(" kg/m²"),
                         )
                         .changed();
+                    result.changed |= ui
+                        .add(
+                            DragValue::new(&mut fluid.viscosity)
+                                .speed(0.005)
+                                .range(0.0..=2.0)
+                                .prefix("Viscosity "),
+                        )
+                        .changed();
                     ui.horizontal(|ui| {
                         ui.label("Color");
                         result.changed |= ui

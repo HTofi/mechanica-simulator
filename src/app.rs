@@ -680,7 +680,12 @@ impl SandboxApp {
     fn finish_fluid(&mut self, start: Vec2, end: Vec2) {
         let min = Vec2::new(start.x.min(end.x), start.y.min(end.y));
         let max = Vec2::new(start.x.max(end.x), start.y.max(end.y));
-        let region = match FluidRegion::from_rect(self.scene.next_id(), min, max) {
+        let region = match FluidRegion::from_rect_with_radius(
+            self.scene.next_id(),
+            min,
+            max,
+            self.scene.fluid_particle_radius,
+        ) {
             Ok(region) => region,
             Err(error) => {
                 self.status = error;
@@ -1811,8 +1816,23 @@ impl SandboxApp {
                     self.scene.max_ccd_substeps = 1;
                     self.scene.normalized_prediction_distance = 0.0;
                     self.scene.normalized_allowed_linear_error = 0.0001;
+                    self.scene.fluid_particle_radius = 0.08;
                     scene_changed = true;
                 }
+                ui.horizontal(|ui| {
+                    ui.label("Fluid particle radius");
+                    scene_changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut self.scene.fluid_particle_radius)
+                                .range(0.02..=0.25)
+                                .speed(0.005)
+                                .suffix(" m"),
+                        )
+                        .on_hover_text(
+                            "Set Salva particle size and future fluid grid spacing; smaller particles have less mass but cost more",
+                        )
+                        .changed();
+                });
                 ui.separator();
                 {
                     let mut enabled = self.scene.kill_radius.is_some();
