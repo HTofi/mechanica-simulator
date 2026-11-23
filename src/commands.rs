@@ -91,6 +91,7 @@ mod tests {
             normalized_prediction_distance: 0.02,
             normalized_allowed_linear_error: 0.003,
             fluid_particle_radius: 0.12,
+            fluid_boundary_force_coefficient: 0.25,
             ..Scene::default()
         };
         let mut history = History::default();
@@ -126,6 +127,10 @@ mod tests {
             assert_eq!(
                 restored.fluid_particle_radius,
                 current.fluid_particle_radius
+            );
+            assert_eq!(
+                restored.fluid_boundary_force_coefficient,
+                current.fluid_boundary_force_coefficient
             );
         }
     }

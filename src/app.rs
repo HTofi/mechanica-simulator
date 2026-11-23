@@ -52,7 +52,7 @@ struct ResizeDrag {
 enum PendingAction {
     New,
     Open,
-    Replace(Scene),
+    Replace(Box<Scene>),
     Quit,
 }
 
@@ -280,7 +280,7 @@ impl SandboxApp {
                 self.set_scene(scene);
             }
             PendingAction::Open => self.open_dialog(),
-            PendingAction::Replace(scene) => self.set_scene(scene),
+            PendingAction::Replace(scene) => self.set_scene(*scene),
             PendingAction::Quit => std::process::exit(0),
         }
     }
@@ -942,7 +942,7 @@ impl SandboxApp {
                         ("Stress test — 500 bodies", examples::stress()),
                     ] {
                         if ui.button(name).clicked() {
-                            self.request_action(PendingAction::Replace(scene));
+                            self.request_action(PendingAction::Replace(Box::new(scene)));
                             ui.close();
                         }
                     }
@@ -1817,6 +1817,7 @@ impl SandboxApp {
                     self.scene.normalized_prediction_distance = 0.0;
                     self.scene.normalized_allowed_linear_error = 0.0001;
                     self.scene.fluid_particle_radius = 0.08;
+                    self.scene.fluid_boundary_force_coefficient = 1.0;
                     scene_changed = true;
                 }
                 ui.horizontal(|ui| {
@@ -1830,6 +1831,20 @@ impl SandboxApp {
                         )
                         .on_hover_text(
                             "Set Salva particle size and future fluid grid spacing; smaller particles have less mass but cost more",
+                        )
+                        .changed();
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Boundary force coefficient");
+                    scene_changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut self.scene.fluid_boundary_force_coefficient)
+                                .range(0.0..=1.0)
+                                .speed(0.01)
+                                .max_decimals(2),
+                        )
+                        .on_hover_text(
+                            "Scale fluid impulses on rigid bodies; try 0.1–0.25 to calm light objects",
                         )
                         .changed();
                 });

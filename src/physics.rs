@@ -144,6 +144,8 @@ impl Physics {
         self.previous.clear();
         self.current.clear();
         self.fluids = FluidsPipeline::new(scene.fluid_particle_radius, 2.0);
+        self.fluids.liquid_world.boundary_force_coefficient =
+            scene.fluid_boundary_force_coefficient;
         self.fluid_handles.clear();
         self.fluid_previous.clear();
         self.fluid_current.clear();
@@ -1337,6 +1339,7 @@ mod tests {
     #[test]
     fn fluid_rebuild_preserves_particle_state() {
         let mut scene = crate::examples::fluid_tank();
+        scene.fluid_boundary_force_coefficient = 0.25;
         let mut physics = Physics::new(&scene);
         for _ in 0..10 {
             physics.step(&mut scene, None);
@@ -1348,6 +1351,7 @@ mod tests {
         let mut restored = snapshot.clone();
         physics.sync_scene(&mut restored, 1.0);
         assert_eq!(restored.fluids, snapshot.fluids);
+        assert_eq!(physics.fluids.liquid_world.boundary_force_coefficient, 0.25);
     }
 
     #[test]

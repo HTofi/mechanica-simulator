@@ -407,6 +407,10 @@ fn default_fluid_viscosity() -> f32 {
     DEFAULT_FLUID_VISCOSITY
 }
 
+fn default_fluid_boundary_force_coefficient() -> f32 {
+    1.0
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 pub struct FluidParticle {
     pub position: Vec2,
@@ -523,6 +527,8 @@ pub struct Scene {
     pub normalized_allowed_linear_error: f32,
     #[serde(default = "default_fluid_particle_radius")]
     pub fluid_particle_radius: f32,
+    #[serde(default = "default_fluid_boundary_force_coefficient")]
+    pub fluid_boundary_force_coefficient: f32,
     pub bodies: Vec<Body>,
     #[serde(default)]
     pub joints: Vec<Joint>,
@@ -595,6 +601,7 @@ impl Default for Scene {
             normalized_prediction_distance: default_normalized_prediction_distance(),
             normalized_allowed_linear_error: default_normalized_allowed_linear_error(),
             fluid_particle_radius: default_fluid_particle_radius(),
+            fluid_boundary_force_coefficient: default_fluid_boundary_force_coefficient(),
             bodies: Vec::new(),
             joints: Vec::new(),
             tracers: Vec::new(),
@@ -615,6 +622,7 @@ impl Scene {
         self.normalized_prediction_distance = other.normalized_prediction_distance;
         self.normalized_allowed_linear_error = other.normalized_allowed_linear_error;
         self.fluid_particle_radius = other.fluid_particle_radius;
+        self.fluid_boundary_force_coefficient = other.fluid_boundary_force_coefficient;
     }
 
     pub fn body(&self, id: ObjectId) -> Option<&Body> {
@@ -863,6 +871,11 @@ impl Scene {
             || !(0.005..=1.0).contains(&self.fluid_particle_radius)
         {
             return Err("Fluid particle radius must be between 0.005 and 1 m".into());
+        }
+        if !self.fluid_boundary_force_coefficient.is_finite()
+            || !(0.0..=1.0).contains(&self.fluid_boundary_force_coefficient)
+        {
+            return Err("Fluid boundary force coefficient must be between 0 and 1".into());
         }
         for (index, body) in self.bodies.iter().enumerate() {
             body.validate()?;
@@ -2331,7 +2344,11 @@ mod tests {
             scene.fluids[0] = invalid;
             assert!(scene.validate().is_err());
         }
+        scene.fluids[0].viscosity = -1.0;
+        assert!(scene.validate().is_err());
         scene.fluids = vec![fluid.clone(), fluid];
+        assert!(scene.validate().is_err());
+        scene.fluid_boundary_force_coefficient = 1.1;
         assert!(scene.validate().is_err());
     }
 
@@ -2370,10 +2387,12 @@ mod tests {
         .unwrap();
         assert!(legacy.fluids.is_empty());
         assert_eq!(legacy.fluid_particle_radius, FLUID_PARTICLE_RADIUS);
+        assert_eq!(legacy.fluid_boundary_force_coefficient, 1.0);
         legacy.validate().unwrap();
 
         let mut scene = Scene {
             fluid_particle_radius: 0.12,
+            fluid_boundary_force_coefficient: 0.25,
             ..Scene::default()
         };
         let mut fluid = FluidRegion::from_rect(9, Vec2::ZERO, Vec2::new(1.0, 0.5)).unwrap();
