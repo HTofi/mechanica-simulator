@@ -4,8 +4,7 @@ use salva2d::integrations::rapier::{ColliderSampling, FluidsPipeline};
 use salva2d::math::Vector as SalvaVector;
 use salva2d::object::interaction_groups::InteractionGroups as SalvaInteractionGroups;
 use salva2d::object::{Boundary, Fluid, FluidHandle};
-use salva2d::parry::bounding_volume::Aabb;
-use salva2d::sampling::{shape_surface_ray_sample, surface_ray_sample};
+use salva2d::sampling::shape_surface_ray_sample;
 use salva2d::solver::XSPHViscosity;
 use std::collections::{HashMap, HashSet};
 
@@ -188,7 +187,7 @@ impl Physics {
             }
             let sampling = couple_fluids.then(|| {
                 let points = if oversized_static {
-                    nearby_surface_samples(body, &collider, scene)
+                    contact_surface_samples(&collider, scene)
                 } else {
                     shape_surface_ray_sample(collider.shape(), scene.fluid_particle_radius)
                         .unwrap_or_default()
@@ -291,16 +290,13 @@ impl Physics {
 
     fn refresh_large_static_sampling(&mut self, scene: &Scene) {
         for id in &self.large_static {
-            let Some(body) = scene.body(*id) else {
-                continue;
-            };
             let Some(collider_handle) = self.colliders.get(id).copied() else {
                 continue;
             };
             let Some(collider) = self.world.colliders.get(collider_handle) else {
                 continue;
             };
-            let points = nearby_surface_samples(body, collider, scene);
+            let points = contact_surface_samples(collider, scene);
             if let Some(entry) = self.fluids.coupling.entries.get_mut(&collider_handle) {
                 entry.sampling_method = ColliderSampling::StaticSampling(points);
             }
@@ -702,39 +698,32 @@ fn collider(body: &Body) -> Option<Collider> {
     )
 }
 
-fn nearby_surface_samples(
-    body: &Body,
-    collider: &Collider,
-    scene: &Scene,
-) -> Vec<SalvaVector<f32>> {
-    let mut min = Vec2::new(f32::INFINITY, f32::INFINITY);
-    let mut max = Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY);
+fn contact_surface_samples(collider: &Collider, scene: &Scene) -> Vec<SalvaVector<f32>> {
+    let support_distance = scene.fluid_particle_radius * 8.0;
+    let aabb = collider
+        .shape()
+        .compute_aabb(collider.position())
+        .loosened(support_distance);
+    let mut points = Vec::new();
     for particle in scene.fluids.iter().flat_map(|fluid| &fluid.particles) {
-        let local = (particle.position - body.position).rotate(-body.rotation);
-        min = Vec2::new(min.x.min(local.x), min.y.min(local.y));
-        max = Vec2::new(max.x.max(local.x), max.y.max(local.y));
+        let position = vector(particle.position);
+        if !aabb.contains_local_point(position) {
+            continue;
+        }
+        let (projection, _) = collider
+            .shape()
+            .project_point_and_get_feature(collider.position(), position);
+        if !projection.is_inside && (position - projection.point).length() > support_distance {
+            continue;
+        }
+        let local = collider
+            .position()
+            .inverse_transform_point(projection.point);
+        points.push(SalvaVector::new(local.x, local.y));
     }
-    if !min.is_finite() || !max.is_finite() {
-        return Vec::new();
-    }
-    const MARGIN: f32 = 4.0;
-    const GRID: f32 = 1.0;
-    const MAX_SPAN: f32 = 64.0;
-    let center = (min + max) * 0.5;
-    let half_span = Vec2::new(
-        ((max.x - min.x + 2.0 * MARGIN) * 0.5).min(MAX_SPAN * 0.5),
-        ((max.y - min.y + 2.0 * MARGIN) * 0.5).min(MAX_SPAN * 0.5),
-    );
-    let min = center - half_span;
-    let max = center + half_span;
-    let aabb = Aabb::new(
-        SalvaVector::new(min.x.div_euclid(GRID) * GRID, min.y.div_euclid(GRID) * GRID).into(),
-        SalvaVector::new(max.x.div_euclid(GRID) * GRID, max.y.div_euclid(GRID) * GRID).into(),
-    );
-    surface_ray_sample(collider.shape(), &aabb, scene.fluid_particle_radius)
-        .into_iter()
-        .filter(|point| aabb.contains_local_point((*point).into()))
-        .collect()
+    points.sort_by(|a, b| a.x.total_cmp(&b.x).then_with(|| a.y.total_cmp(&b.y)));
+    points.dedup();
+    points
 }
 
 fn vector(value: Vec2) -> Vector {
@@ -1567,6 +1556,32 @@ mod tests {
         assert!(average_x < 2.0, "average horizontal speed {average_x}");
         assert!(average_y < 0.5, "average vertical speed {average_y}");
         assert!(min_y > -0.2, "particles tunneled to y {min_y}");
+    }
+
+    #[test]
+    fn distant_fluid_does_not_remove_local_ground_samples() {
+        let mut scene = crate::examples::fluid_ground();
+        scene.fluids[0].particles.push(FluidParticle {
+            position: Vec2::new(200.0, 0.5),
+            velocity: Vec2::ZERO,
+        });
+        let mut physics = Physics::new(&scene);
+        let collider = physics.colliders[&1];
+        let nearby_samples = |physics: &Physics| {
+            let entry = &physics.fluids.coupling.entries[&collider];
+            let ColliderSampling::StaticSampling(points) = &entry.sampling_method else {
+                unreachable!()
+            };
+            points
+                .iter()
+                .filter(|point| point.x.abs() < 3.0 && (point.y - 250.0).abs() < 0.2)
+                .count()
+        };
+        assert!(nearby_samples(&physics) > 0);
+
+        scene.fluids[0].particles.last_mut().unwrap().position.x = -200.0;
+        physics.refresh_large_static_sampling(&scene);
+        assert!(nearby_samples(&physics) > 0);
     }
 
     #[test]
