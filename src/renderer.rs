@@ -184,7 +184,7 @@ fn append_multi_material_contour(
                 .enumerate()
                 .filter(|(index, _)| *index != region_index)
                 .map(|(_, values)| values[corner])
-                .fold(f32::NEG_INFINITY, f32::max);
+                .fold(0.0, f32::max);
             region_values[region_index][corner] - strongest_competitor
         });
         if interface.iter().all(|value| *value >= 0.0) {
@@ -220,7 +220,7 @@ fn append_liquid_outline(
                 .enumerate()
                 .filter(|(index, _)| *index != region_index)
                 .map(|(_, values)| values[corner])
-                .fold(f32::NEG_INFINITY, f32::max);
+                .fold(0.0, f32::max);
             region_values[region_index][corner] - strongest_competitor
         });
         let mut crossings = Vec::with_capacity(2);
@@ -237,22 +237,49 @@ fn append_liquid_outline(
                 interface[edge] + (interface[next] - interface[edge]) * amount,
             ));
         }
-        if crossings.len() != 2 {
-            continue;
+        if crossings.len() == 2 {
+            let (mut start, start_interface) = crossings[0];
+            let (mut end, end_interface) = crossings[1];
+            if start_interface >= 0.0 || end_interface >= 0.0 {
+                if start_interface < 0.0 {
+                    let amount = start_interface / (start_interface - end_interface);
+                    start = start + (end - start) * amount;
+                } else if end_interface < 0.0 {
+                    let amount = end_interface / (end_interface - start_interface);
+                    end = end + (start - end) * amount;
+                }
+                outlines.push([start, end]);
+            }
         }
-        let (mut start, start_interface) = crossings[0];
-        let (mut end, end_interface) = crossings[1];
-        if start_interface < 0.0 && end_interface < 0.0 {
-            continue;
+
+        let mut material_crossings = Vec::with_capacity(2);
+        for edge in 0..3 {
+            let next = (edge + 1) % 3;
+            let visible = interface[edge] >= 0.0;
+            let next_visible = interface[next] >= 0.0;
+            if visible == next_visible {
+                continue;
+            }
+            let amount = interface[edge] / (interface[edge] - interface[next]);
+            material_crossings.push((
+                points[edge] + (points[next] - points[edge]) * amount,
+                values[edge] + (values[next] - values[edge]) * amount,
+            ));
         }
-        if start_interface < 0.0 {
-            let amount = start_interface / (start_interface - end_interface);
-            start = start + (end - start) * amount;
-        } else if end_interface < 0.0 {
-            let amount = end_interface / (end_interface - start_interface);
-            end = end + (start - end) * amount;
+        if material_crossings.len() == 2 {
+            let (mut start, start_field) = material_crossings[0];
+            let (mut end, end_field) = material_crossings[1];
+            if start_field >= FLUID_ISO_LEVEL || end_field >= FLUID_ISO_LEVEL {
+                if start_field < FLUID_ISO_LEVEL {
+                    let amount = (FLUID_ISO_LEVEL - start_field) / (end_field - start_field);
+                    start = start + (end - start) * amount;
+                } else if end_field < FLUID_ISO_LEVEL {
+                    let amount = (FLUID_ISO_LEVEL - end_field) / (start_field - end_field);
+                    end = end + (start - end) * amount;
+                }
+                outlines.push([start, end]);
+            }
         }
-        outlines.push([start, end]);
     }
 }
 #[cfg(test)]
@@ -1184,6 +1211,26 @@ mod tests {
             &[1],
         );
         assert_eq!(outlines.len(), 1);
+    }
+
+    #[test]
+    fn liquid_outline_includes_two_liquid_material_interfaces() {
+        let regions = [
+            FluidRegion::from_rect(1, Vec2::ZERO, Vec2::new(0.16, 0.16)).unwrap(),
+            FluidRegion::from_rect(2, Vec2::ZERO, Vec2::new(0.16, 0.16)).unwrap(),
+        ];
+        let points = [pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(0.0, 10.0)];
+        let mut outlines = Vec::new();
+        append_liquid_outline(
+            &mut outlines,
+            points,
+            [1.0; 3],
+            &[[1.0, 0.0, 1.0], [0.0, 1.0, 0.0]],
+            &regions,
+            &[1],
+        );
+
+        assert_eq!(outlines, vec![[pos2(5.0, 0.0), pos2(5.0, 5.0)]]);
     }
 
     #[test]
