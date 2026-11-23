@@ -79,7 +79,7 @@ impl Tool {
             Self::Resize => "R",
             Self::Box => "B",
             Self::Circle => "C",
-            Self::Fluid => "F",
+            Self::Fluid => "L",
             Self::Polygon => "P",
             Self::Axle => "A",
             Self::Spring => "S",
@@ -91,7 +91,7 @@ impl Tool {
     pub fn hint(self) -> &'static str {
         match self {
             Self::Select => {
-                "Click and drag bodies. Ctrl+click toggles objects in the selection, or drag empty space to select multiple objects; drag a selected group while paused to move it together. While playing, the mouse acts like a spring."
+                "Click bodies or liquids to select them. Drag bodies to move them. Ctrl+click toggles objects in the selection, or drag empty space to select multiple bodies; drag a selected group while paused to move it together. While playing, the mouse acts like a spring."
             }
             Self::Resize => {
                 "Drag side handles to resize with the opposite side fixed; drag corners to scale proportionally. Drag the outer rotation handle to rotate. Click objects to choose what to resize; click empty space to return to Select / Drag."
@@ -259,6 +259,11 @@ mod tests {
         assert!(drag_rect_contains(start, current, Vec2::new(-2.0, 3.0)));
         assert!(drag_rect_contains(current, start, Vec2::new(2.0, -1.0)));
         assert!(!drag_rect_contains(start, current, Vec2::new(2.1, 0.0)));
+    }
+
+    #[test]
+    fn liquid_tool_uses_l_shortcut() {
+        assert_eq!(Tool::Fluid.shortcut(), "L");
     }
 
     #[test]

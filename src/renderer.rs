@@ -51,6 +51,62 @@ pub struct TrailView<'a> {
 
 const FLUID_ISO_LEVEL: f32 = 0.35;
 
+fn fluid_field_scale(camera: Camera, particle_radius_meters: f32) -> (f32, f32, f32) {
+    let particle_radius = (particle_radius_meters * camera.pixels_per_meter).max(0.25);
+    let cell_size = (particle_radius * 0.5).max(2.5);
+    let kernel_radius = (particle_radius * 4.0).max(cell_size * 2.0);
+    (particle_radius, cell_size, kernel_radius)
+}
+
+fn fluid_influence_at(
+    viewport: Rect,
+    camera: Camera,
+    region: &FluidRegion,
+    point: Pos2,
+    kernel_radius: f32,
+) -> f32 {
+    let kernel_squared = kernel_radius * kernel_radius;
+    let mut field = 0.0_f32;
+    for particle in &region.particles {
+        let center = camera.world_to_screen(viewport, particle.position);
+        let distance_squared = center.distance_sq(point);
+        if distance_squared < kernel_squared {
+            field += (1.0 - distance_squared / kernel_squared).powi(3);
+        }
+    }
+    field
+}
+
+pub fn liquid_at_point(
+    viewport: Rect,
+    camera: Camera,
+    regions: &[FluidRegion],
+    particle_radius_meters: f32,
+    world: Vec2,
+) -> Option<ObjectId> {
+    let point = camera.world_to_screen(viewport, world);
+    if !viewport.contains(point) {
+        return None;
+    }
+    let (_, _, kernel_radius) = fluid_field_scale(camera, particle_radius_meters);
+    let mut total = 0.0;
+    let mut strongest = f32::NEG_INFINITY;
+    let mut selected = None;
+    for region in regions {
+        let field = fluid_influence_at(viewport, camera, region, point, kernel_radius);
+        total += field;
+        if field >= strongest {
+            strongest = field;
+            selected = Some(region.id);
+        }
+    }
+    if total < FLUID_ISO_LEVEL {
+        None
+    } else {
+        selected
+    }
+}
+
 fn append_fluid_contour(mesh: &mut Mesh, points: [Pos2; 3], values: [f32; 3], color: Color32) {
     let mut polygon = [Pos2::ZERO; 4];
     let mut count = 0;
@@ -139,19 +195,28 @@ fn append_multi_material_contour(
     }
 }
 
+#[cfg(test)]
 fn fluid_mesh(
     viewport: Rect,
     camera: Camera,
     regions: &[FluidRegion],
     particle_radius_meters: f32,
 ) -> Mesh {
+    fluid_mesh_selected(viewport, camera, regions, particle_radius_meters, &[])
+}
+
+fn fluid_mesh_selected(
+    viewport: Rect,
+    camera: Camera,
+    regions: &[FluidRegion],
+    particle_radius_meters: f32,
+    selected: &[ObjectId],
+) -> Mesh {
     let mut mesh = Mesh::default();
     if regions.iter().all(|region| region.particles.is_empty()) {
         return mesh;
     }
-    let particle_radius = (particle_radius_meters * camera.pixels_per_meter).max(0.25);
-    let cell_size = (particle_radius * 0.5).max(2.5);
-    let kernel_radius = (particle_radius * 4.0).max(cell_size * 2.0);
+    let (_, cell_size, kernel_radius) = fluid_field_scale(camera, particle_radius_meters);
     let min_x = viewport.left() - kernel_radius;
     let min_y = viewport.top() - kernel_radius;
     let columns = ((viewport.width() + 2.0 * kernel_radius) / cell_size).ceil() as usize + 1;
@@ -195,12 +260,17 @@ fn fluid_mesh(
     let colors: Vec<_> = regions
         .iter()
         .map(|region| {
-            Color32::from_rgba_unmultiplied(
+            let color = Color32::from_rgba_unmultiplied(
                 region.color[0],
                 region.color[1],
                 region.color[2],
                 region.color[3],
-            )
+            );
+            if selected.contains(&region.id) {
+                mix_color(color, SELECTED, 0.45)
+            } else {
+                color
+            }
         })
         .collect();
     for row in 0..rows - 1 {
@@ -272,7 +342,13 @@ pub fn draw_scene(
             Stroke::new(1.5, Color32::from_rgb(91, 73, 71)),
         );
     }
-    let mesh = fluid_mesh(viewport, camera, &scene.fluids, scene.fluid_particle_radius);
+    let mesh = fluid_mesh_selected(
+        viewport,
+        camera,
+        &scene.fluids,
+        scene.fluid_particle_radius,
+        selected,
+    );
     if !mesh.indices.is_empty() {
         painter.add(EguiShape::mesh(mesh));
     }
@@ -990,6 +1066,40 @@ pub fn draw_rounded_canvas(
 mod tests {
     use super::*;
     use crate::model::{FLUID_PARTICLE_RADIUS, FluidParticle};
+
+    #[test]
+    fn liquid_hit_testing_covers_the_mesh_and_selection_changes_its_color() {
+        let viewport = Rect::from_min_size(Pos2::ZERO, eframe::egui::vec2(400.0, 300.0));
+        let camera = Camera::from(crate::model::CameraState {
+            center: Vec2::ZERO,
+            pixels_per_meter: 100.0,
+        });
+        let mut region = FluidRegion::from_rect(1, Vec2::ZERO, Vec2::new(0.16, 0.16)).unwrap();
+        region.particles = vec![
+            FluidParticle {
+                position: Vec2::new(-0.12, 0.0),
+                velocity: Vec2::ZERO,
+            },
+            FluidParticle {
+                position: Vec2::new(0.12, 0.0),
+                velocity: Vec2::ZERO,
+            },
+        ];
+        let regions = [region];
+        let mesh = fluid_mesh(viewport, camera, &regions, 0.08);
+        assert!(!mesh.indices.is_empty());
+        assert_eq!(
+            liquid_at_point(viewport, camera, &regions, 0.08, Vec2::ZERO),
+            Some(1)
+        );
+        assert_eq!(
+            liquid_at_point(viewport, camera, &regions, 0.08, Vec2::new(3.0, 0.0)),
+            None
+        );
+
+        let highlighted = fluid_mesh_selected(viewport, camera, &regions, 0.08, &[1]);
+        assert_ne!(mesh.vertices[0].color, highlighted.vertices[0].color);
+    }
 
     #[test]
     fn fluid_mesh_builds_continuous_surface_and_culls_offscreen_particles() {

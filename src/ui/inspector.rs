@@ -1,6 +1,6 @@
 use crate::model::{
-    BodyType, JointKind, MAX_TRACER_DURATION, MAX_TRACER_STROKE_WIDTH, MIN_TRACER_DURATION,
-    MIN_TRACER_STROKE_WIDTH, ObjectId, Scene, Vec2,
+    BodyType, FluidRegion, JointKind, MAX_TRACER_DURATION, MAX_TRACER_STROKE_WIDTH,
+    MIN_TRACER_DURATION, MIN_TRACER_STROKE_WIDTH, ObjectId, Scene, Vec2,
 };
 use eframe::egui::{Color32, ComboBox, DragValue, Grid, RichText, Ui};
 
@@ -14,6 +14,46 @@ pub struct InspectorResult {
     pub freeze_body: Option<ObjectId>,
     pub plot_body: Option<ObjectId>,
     pub resize_body: Option<(ObjectId, Vec2, Vec2)>,
+}
+
+fn edit_fluid(ui: &mut Ui, fluid: &mut FluidRegion, result: &mut InspectorResult) {
+    Grid::new(("liquid_properties", fluid.id))
+        .num_columns(2)
+        .show(ui, |ui| {
+            ui.label("Name");
+            result.changed |= ui.text_edit_singleline(&mut fluid.name).changed();
+            ui.end_row();
+            ui.label("Particles");
+            ui.label(fluid.particles.len().to_string());
+            ui.end_row();
+            ui.label("Density");
+            result.changed |= ui
+                .add(
+                    DragValue::new(&mut fluid.density)
+                        .speed(10.0)
+                        .range(1.0..=20000.0)
+                        .suffix(" kg/m²"),
+                )
+                .changed();
+            ui.end_row();
+            ui.label("Viscosity");
+            result.changed |= ui
+                .add(
+                    DragValue::new(&mut fluid.viscosity)
+                        .speed(0.005)
+                        .range(0.0..=2.0),
+                )
+                .changed();
+            ui.end_row();
+            ui.label("Color");
+            result.changed |= ui
+                .color_edit_button_srgba_unmultiplied(&mut fluid.color)
+                .changed();
+            ui.end_row();
+        });
+    if ui.button("Remove liquid").clicked() {
+        result.delete_fluid = Some(fluid.id);
+    }
 }
 
 pub fn show(
@@ -253,6 +293,19 @@ pub fn show(
             result.plot_body = Some(body.id);
         }
         ui.label(format!("Speed: {:.2} m/s", body.linear_velocity.length()));
+    } else if let Some(fluid) =
+        selected_body.and_then(|id| scene.fluids.iter_mut().find(|fluid| fluid.id == id))
+    {
+        let [red, green, blue, _] = fluid.color;
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("≈")
+                    .color(Color32::from_rgb(red, green, blue))
+                    .strong(),
+            );
+            ui.label(RichText::new(&fluid.name).strong());
+        });
+        edit_fluid(ui, fluid, &mut result);
     } else if selected.len() <= 1 {
         ui.label("Scene");
         ui.scope(|ui| {
@@ -303,34 +356,7 @@ pub fn show(
             ui.label(RichText::new("Liquid regions").strong());
             for fluid in &mut scene.fluids {
                 ui.group(|ui| {
-                    result.changed |= ui.text_edit_singleline(&mut fluid.name).changed();
-                    ui.label(format!("{} particles", fluid.particles.len()));
-                    result.changed |= ui
-                        .add(
-                            DragValue::new(&mut fluid.density)
-                                .speed(10.0)
-                                .range(1.0..=20000.0)
-                                .prefix("Density ")
-                                .suffix(" kg/m²"),
-                        )
-                        .changed();
-                    result.changed |= ui
-                        .add(
-                            DragValue::new(&mut fluid.viscosity)
-                                .speed(0.005)
-                                .range(0.0..=2.0)
-                                .prefix("Viscosity "),
-                        )
-                        .changed();
-                    ui.horizontal(|ui| {
-                        ui.label("Color");
-                        result.changed |= ui
-                            .color_edit_button_srgba_unmultiplied(&mut fluid.color)
-                            .changed();
-                    });
-                    if ui.button("Remove liquid").clicked() {
-                        result.delete_fluid = Some(fluid.id);
-                    }
+                    edit_fluid(ui, fluid, &mut result);
                 });
             }
         }

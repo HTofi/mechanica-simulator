@@ -400,7 +400,9 @@ impl SandboxApp {
         if removed > 0 {
             self.status = format!("Removed {removed} object(s) beyond the kill radius");
         }
-        self.selected.retain(|id| self.scene.body(*id).is_some());
+        self.selected.retain(|id| {
+            self.scene.body(*id).is_some() || self.scene.fluids.iter().any(|fluid| fluid.id == *id)
+        });
         if self
             .drag
             .as_ref()
@@ -429,7 +431,9 @@ impl SandboxApp {
 
     fn restore_history_scene(&mut self, scene: Scene) {
         self.scene = scene;
-        self.selected.retain(|id| self.scene.body(*id).is_some());
+        self.selected.retain(|id| {
+            self.scene.body(*id).is_some() || self.scene.fluids.iter().any(|fluid| fluid.id == *id)
+        });
         self.drag = None;
         self.selection_drag = None;
         self.resize_drag = None;
@@ -472,6 +476,9 @@ impl SandboxApp {
         self.record_edit();
         self.plots.retain(|id, _| !removed.contains(id));
         self.scene.bodies.retain(|body| !removed.contains(&body.id));
+        self.scene
+            .fluids
+            .retain(|fluid| !removed.contains(&fluid.id));
         self.scene.joints.retain(|joint| {
             !joint.body_a.is_some_and(|id| removed.contains(&id))
                 && !joint.body_b.is_some_and(|id| removed.contains(&id))
@@ -506,7 +513,13 @@ impl SandboxApp {
     }
 
     fn duplicate_selected(&mut self) {
-        if self.selected.is_empty() {
+        let body_ids: Vec<_> = self
+            .selected
+            .iter()
+            .copied()
+            .filter(|id| self.scene.body(*id).is_some())
+            .collect();
+        if body_ids.is_empty() {
             return;
         }
         if self.running {
@@ -514,12 +527,12 @@ impl SandboxApp {
         }
         let offset = self
             .scene
-            .selection_bounds(&self.selected)
+            .selection_bounds(&body_ids)
             .map_or(0.5, |(min, max)| max.x - min.x + 0.5);
         self.record_edit();
         self.selected = self
             .scene
-            .duplicate_bodies(&self.selected, Vec2::new(offset, 0.0));
+            .duplicate_bodies(&body_ids, Vec2::new(offset, 0.0));
         self.selection_drag = None;
         self.resize_drag = None;
         self.rebuild_after_edit();
@@ -532,12 +545,18 @@ impl SandboxApp {
     }
 
     fn freeze_selected(&mut self) {
-        if self.selected.is_empty() {
+        let body_ids: Vec<_> = self
+            .selected
+            .iter()
+            .copied()
+            .filter(|id| self.scene.body(*id).is_some())
+            .collect();
+        if body_ids.is_empty() {
             return;
         }
         self.record_edit();
-        self.scene.freeze_bodies(&self.selected);
-        for id in self.selected.clone() {
+        self.scene.freeze_bodies(&body_ids);
+        for id in body_ids {
             self.physics.freeze_body(id);
         }
         self.rebuild_after_edit();
@@ -704,8 +723,10 @@ impl SandboxApp {
             return;
         }
         let particles = region.particles.len();
+        let id = region.id;
         self.record_edit();
         self.scene.fluids.push(region);
+        self.selected = vec![id];
         self.rebuild_after_edit();
         self.tool_state.clear();
         self.tool = Tool::Select;
@@ -832,7 +853,7 @@ impl SandboxApp {
                 input.key_pressed(Key::N),
                 input.key_pressed(Key::T),
                 input.key_pressed(Key::R),
-                input.key_pressed(Key::F),
+                input.key_pressed(Key::L),
             )
         });
         if context.egui_wants_keyboard_input() {
@@ -1083,6 +1104,7 @@ impl SandboxApp {
                 }
                 if let Some(id) = result.delete_fluid {
                     self.scene.fluids.retain(|fluid| fluid.id != id);
+                    self.selected.retain(|selected| *selected != id);
                 }
                 if let Some(id) = result.freeze_body {
                     if let Some(body) = self.scene.body_mut(id) {
@@ -1170,18 +1192,41 @@ impl SandboxApp {
         });
     }
 
+    fn hit_test_selectable(&self, viewport: Rect, world: Vec2) -> Option<ObjectId> {
+        self.scene.hit_test(world).or_else(|| {
+            renderer::liquid_at_point(
+                viewport,
+                self.camera,
+                &self.scene.fluids,
+                self.scene.fluid_particle_radius,
+                world,
+            )
+        })
+    }
+
     fn show_selection_menu(
         &mut self,
         response: &egui::Response,
         open: Option<egui::SetOpenCommand>,
     ) {
+        let body_count = self
+            .selected
+            .iter()
+            .filter(|id| self.scene.body(**id).is_some())
+            .count();
+        let has_body = body_count > 0;
         egui::Popup::context_menu(response)
             .open_memory(open)
             .show(|ui| {
                 if self.selected.len() > 1 {
-                    ui.label(format!("{} bodies selected", self.selected.len()));
+                    let noun = if body_count == self.selected.len() {
+                        "bodies"
+                    } else {
+                        "objects"
+                    };
+                    ui.label(format!("{} {noun} selected", self.selected.len()));
                 }
-                if ui.button("Duplicate").clicked() {
+                if has_body && ui.button("Duplicate").clicked() {
                     self.duplicate_selected();
                     ui.close();
                 }
@@ -1189,7 +1234,7 @@ impl SandboxApp {
                     self.delete_selected();
                     ui.close();
                 }
-                if ui.button("Freeze").clicked() {
+                if has_body && ui.button("Freeze").clicked() {
                     self.freeze_selected();
                     ui.close();
                 }
@@ -1423,8 +1468,10 @@ impl SandboxApp {
                 pointer
                     .filter(|point| viewport.contains(*point))
                     .and_then(|point| {
-                        self.scene
-                            .hit_test(self.camera.screen_to_world(viewport, point))
+                        self.hit_test_selectable(
+                            viewport,
+                            self.camera.screen_to_world(viewport, point),
+                        )
                     });
             if let Some(id) = clicked_body
                 && !self.selected.contains(&id)
@@ -1507,7 +1554,7 @@ impl SandboxApp {
                         .input(|input| input.pointer.button_pressed(PointerButton::Primary))
                 {
                     let ctrl = ui.ctx().input(|input| input.modifiers.ctrl);
-                    let clicked_body = self.scene.hit_test(world);
+                    let clicked_body = self.hit_test_selectable(viewport, world);
                     if ctrl {
                         self.drag = None;
                         self.selection_drag = None;
@@ -1524,27 +1571,38 @@ impl SandboxApp {
                     } else if let Some(id) = clicked_body {
                         self.selection_drag = None;
                         self.resize_drag = None;
-                        let running = self.running;
-                        let group =
-                            if !running && self.selected.len() > 1 && self.selected.contains(&id) {
-                                self.selected.clone()
+                        self.drag = None;
+                        if self.scene.body(id).is_none() {
+                            self.selected = vec![id];
+                        } else {
+                            let running = self.running;
+                            let group = if !running
+                                && self.selected.len() > 1
+                                && self.selected.contains(&id)
+                            {
+                                self.selected
+                                    .iter()
+                                    .copied()
+                                    .filter(|id| self.scene.body(*id).is_some())
+                                    .collect()
                             } else {
                                 self.selected = vec![id];
                                 vec![id]
                             };
-                        let (position, local_anchor) = {
-                            let body = self.scene.body(id).unwrap();
-                            (body.position, body.local_point(world))
-                        };
-                        self.tool_state.current = Some(world);
-                        self.drag = Some(DragState {
-                            body: id,
-                            offset: position - world,
-                            local_anchor,
-                            running,
-                            group,
-                            recorded: false,
-                        });
+                            let (position, local_anchor) = {
+                                let body = self.scene.body(id).unwrap();
+                                (body.position, body.local_point(world))
+                            };
+                            self.tool_state.current = Some(world);
+                            self.drag = Some(DragState {
+                                body: id,
+                                offset: position - world,
+                                local_anchor,
+                                running,
+                                group,
+                                recorded: false,
+                            });
+                        }
                     } else {
                         self.drag = None;
                         self.selection_drag = Some(SelectionDrag {
@@ -1633,7 +1691,7 @@ impl SandboxApp {
                         });
                     } else {
                         let ctrl = ui.ctx().input(|input| input.modifiers.ctrl);
-                        let clicked_body = self.scene.hit_test(world);
+                        let clicked_body = self.hit_test_selectable(viewport, world);
                         if ctrl {
                             if let Some(id) = clicked_body {
                                 if let Some(index) =
@@ -2456,6 +2514,37 @@ mod tests {
     }
 
     #[test]
+    fn liquid_surface_click_selects_between_particles_and_delete_removes_it() {
+        let mut app = test_app(Vec::new());
+        let mut region = FluidRegion::from_rect(1, Vec2::ZERO, Vec2::new(0.16, 0.16)).unwrap();
+        region.particles = vec![
+            crate::model::FluidParticle {
+                position: Vec2::new(-0.12, 0.0),
+                velocity: Vec2::ZERO,
+            },
+            crate::model::FluidParticle {
+                position: Vec2::new(0.12, 0.0),
+                velocity: Vec2::ZERO,
+            },
+        ];
+        app.scene.fluids.push(region);
+        app.physics.rebuild(&app.scene);
+        let context = egui::Context::default();
+
+        click(&mut app, &context, Pos2::new(200.0, 150.0), false);
+        assert_eq!(app.selected, vec![1]);
+        assert!(app.drag.is_none());
+        assert!(!app.history.can_undo());
+
+        app.duplicate_selected();
+        assert_eq!(app.scene.fluids.len(), 1);
+        assert!(!app.history.can_undo());
+        app.delete_selected();
+        assert!(app.scene.fluids.is_empty());
+        assert!(app.selected.is_empty());
+    }
+
+    #[test]
     fn fluid_creation_and_particle_motion_follow_history_and_reset() {
         let mut app = test_app(Vec::new());
         app.tool = Tool::Fluid;
@@ -2463,6 +2552,7 @@ mod tests {
 
         assert_eq!(app.tool, Tool::Select);
         assert_eq!(app.scene.fluids.len(), 1);
+        assert_eq!(app.selected, vec![app.scene.fluids[0].id]);
         assert!(!app.scene.fluids[0].particles.is_empty());
         assert!(app.history.can_undo());
         let original = app.scene.fluids[0].particles.clone();
