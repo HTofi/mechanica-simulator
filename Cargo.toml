@@ -20,4 +20,5 @@ codegen-units = 1
 strip = true
 
 [patch.crates-io]
+rapier2d = { path = "vendor/rapier2d" }
 salva2d = { path = "vendor/salva2d" }

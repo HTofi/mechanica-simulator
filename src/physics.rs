@@ -1627,6 +1627,47 @@ mod tests {
     }
 
     #[test]
+    fn aligned_elastic_boxes_rebound_without_spurious_spin() {
+        let mut scene = Scene {
+            gravity: Vec2::ZERO,
+            ..Scene::default()
+        };
+        for (id, x, velocity_x) in [(1, -2.0, 1.0), (2, 0.0, -1.0)] {
+            let mut body = Body::new(
+                id,
+                Shape::Box {
+                    half_extents: Vec2::new(0.15308702, 0.14721525),
+                },
+                Vec2::new(x, 2.0),
+            );
+            body.linear_velocity = Vec2::new(velocity_x, 0.0);
+            body.friction = 0.0;
+            body.restitution = 1.0;
+            scene.bodies.push(body);
+        }
+        let mut physics = Physics::new(&scene);
+        for _ in 0..150 {
+            physics.step(&mut scene, None);
+        }
+        physics.sync_scene(&mut scene, 1.0);
+
+        for (id, expected_x) in [(1, -1.0), (2, 1.0)] {
+            let body = scene.body(id).unwrap();
+            assert!(
+                (body.linear_velocity.x - expected_x).abs() < 1.0e-3,
+                "body {id} velocity {:?}",
+                body.linear_velocity
+            );
+            assert!(body.linear_velocity.y.abs() < 1.0e-4);
+            assert!(
+                body.angular_velocity.abs() < 1.0e-3,
+                "body {id} angular velocity {}",
+                body.angular_velocity
+            );
+        }
+    }
+
+    #[test]
     fn clock_limits_catch_up() {
         let mut clock = SimulationClock::default();
         let mut steps = 0;
