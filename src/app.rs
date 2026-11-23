@@ -70,6 +70,8 @@ pub struct SandboxApp {
     preferred_max_ccd_substeps: u32,
     preferred_prediction_distance: f32,
     preferred_allowed_linear_error: f32,
+    preferred_fluid_particle_radius: f32,
+    preferred_fluid_boundary_force_coefficient: f32,
     camera: Camera,
     tool: Tool,
     tool_state: ToolState,
@@ -120,6 +122,8 @@ impl SandboxApp {
             scene.max_ccd_substeps = preferences.max_ccd_substeps;
             scene.normalized_prediction_distance = preferences.normalized_prediction_distance;
             scene.normalized_allowed_linear_error = preferences.normalized_allowed_linear_error;
+            scene.fluid_particle_radius = preferences.fluid_particle_radius;
+            scene.fluid_boundary_force_coefficient = preferences.fluid_boundary_force_coefficient;
         }
         let physics = Physics::new(&scene);
         let camera = scene.camera.map(Camera::from).unwrap_or_default();
@@ -140,6 +144,9 @@ impl SandboxApp {
             preferred_max_ccd_substeps: preferences.max_ccd_substeps,
             preferred_prediction_distance: preferences.normalized_prediction_distance,
             preferred_allowed_linear_error: preferences.normalized_allowed_linear_error,
+            preferred_fluid_particle_radius: preferences.fluid_particle_radius,
+            preferred_fluid_boundary_force_coefficient: preferences
+                .fluid_boundary_force_coefficient,
             camera,
             tool: Tool::Select,
             tool_state: ToolState::default(),
@@ -231,6 +238,8 @@ impl SandboxApp {
             max_ccd_substeps: self.preferred_max_ccd_substeps,
             normalized_prediction_distance: self.preferred_prediction_distance,
             normalized_allowed_linear_error: self.preferred_allowed_linear_error,
+            fluid_particle_radius: self.preferred_fluid_particle_radius,
+            fluid_boundary_force_coefficient: self.preferred_fluid_boundary_force_coefficient,
         };
         if let Err(error) = scene_io::save_preferences(&preferences) {
             self.status = error;
@@ -277,6 +286,9 @@ impl SandboxApp {
                 scene.max_ccd_substeps = self.preferred_max_ccd_substeps;
                 scene.normalized_prediction_distance = self.preferred_prediction_distance;
                 scene.normalized_allowed_linear_error = self.preferred_allowed_linear_error;
+                scene.fluid_particle_radius = self.preferred_fluid_particle_radius;
+                scene.fluid_boundary_force_coefficient =
+                    self.preferred_fluid_boundary_force_coefficient;
                 self.set_scene(scene);
             }
             PendingAction::Open => self.open_dialog(),
@@ -1865,19 +1877,6 @@ impl SandboxApp {
                         )
                         .changed();
                 });
-                if ui.button("Reset physics defaults").clicked() {
-                    self.scene.solver_iterations = 8;
-                    self.scene.substeps = 8;
-                    self.scene.length_unit = 1.0;
-                    self.scene.num_internal_pgs_iterations = 1;
-                    self.scene.num_internal_stabilization_iterations = 1;
-                    self.scene.max_ccd_substeps = 1;
-                    self.scene.normalized_prediction_distance = 0.0;
-                    self.scene.normalized_allowed_linear_error = 0.0001;
-                    self.scene.fluid_particle_radius = 0.08;
-                    self.scene.fluid_boundary_force_coefficient = 1.0;
-                    scene_changed = true;
-                }
                 ui.horizontal(|ui| {
                     ui.label("Liquid particle radius");
                     scene_changed |= ui
@@ -1906,6 +1905,19 @@ impl SandboxApp {
                         )
                         .changed();
                 });
+                if ui.button("Reset physics defaults").clicked() {
+                    self.scene.solver_iterations = 8;
+                    self.scene.substeps = 8;
+                    self.scene.length_unit = 1.0;
+                    self.scene.num_internal_pgs_iterations = 1;
+                    self.scene.num_internal_stabilization_iterations = 1;
+                    self.scene.max_ccd_substeps = 1;
+                    self.scene.normalized_prediction_distance = 0.0;
+                    self.scene.normalized_allowed_linear_error = 0.0001;
+                    self.scene.fluid_particle_radius = 0.08;
+                    self.scene.fluid_boundary_force_coefficient = 1.0;
+                    scene_changed = true;
+                }
                 ui.separator();
                 {
                     let mut enabled = self.scene.kill_radius.is_some();
@@ -1941,6 +1953,9 @@ impl SandboxApp {
                     self.preferred_prediction_distance = self.scene.normalized_prediction_distance;
                     self.preferred_allowed_linear_error =
                         self.scene.normalized_allowed_linear_error;
+                    self.preferred_fluid_particle_radius = self.scene.fluid_particle_radius;
+                    self.preferred_fluid_boundary_force_coefficient =
+                        self.scene.fluid_boundary_force_coefficient;
                     self.save_preferences();
                     self.rebuild_after_edit();
                 }
@@ -2268,6 +2283,8 @@ mod tests {
             preferred_max_ccd_substeps: defaults.max_ccd_substeps,
             preferred_prediction_distance: defaults.normalized_prediction_distance,
             preferred_allowed_linear_error: defaults.normalized_allowed_linear_error,
+            preferred_fluid_particle_radius: defaults.fluid_particle_radius,
+            preferred_fluid_boundary_force_coefficient: defaults.fluid_boundary_force_coefficient,
             camera: Camera::from(crate::model::CameraState {
                 center: Vec2::ZERO,
                 pixels_per_meter: 50.0,
@@ -2542,6 +2559,18 @@ mod tests {
         app.delete_selected();
         assert!(app.scene.fluids.is_empty());
         assert!(app.selected.is_empty());
+    }
+
+    #[test]
+    fn new_scene_uses_preferred_liquid_settings() {
+        let mut app = test_app(Vec::new());
+        app.preferred_fluid_particle_radius = 0.12;
+        app.preferred_fluid_boundary_force_coefficient = 0.25;
+
+        app.perform_action(PendingAction::New);
+
+        assert_eq!(app.scene.fluid_particle_radius, 0.12);
+        assert_eq!(app.scene.fluid_boundary_force_coefficient, 0.25);
     }
 
     #[test]

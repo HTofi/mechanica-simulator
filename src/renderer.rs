@@ -171,7 +171,7 @@ fn append_clipped_material_contour(
 }
 
 fn append_multi_material_contour(
-    mesh: &mut Mesh,
+    meshes: &mut [Mesh],
     points: [Pos2; 3],
     values: [f32; 3],
     region_values: &[[f32; 3]],
@@ -188,13 +188,56 @@ fn append_multi_material_contour(
             region_values[region_index][corner] - strongest_competitor
         });
         if interface.iter().all(|value| *value >= 0.0) {
-            append_fluid_contour(mesh, points, values, *color);
+            append_fluid_contour(&mut meshes[region_index], points, values, *color);
         } else if interface.iter().any(|value| *value >= 0.0) {
-            append_clipped_material_contour(mesh, points, values, interface, 1.0, *color);
+            append_clipped_material_contour(
+                &mut meshes[region_index],
+                points,
+                values,
+                interface,
+                1.0,
+                *color,
+            );
         }
     }
 }
 
+fn liquid_boundary(mesh: &Mesh) -> Vec<[Pos2; 2]> {
+    type PointKey = (i64, i64);
+    type EdgeKey = (PointKey, PointKey);
+    let key = |point: Pos2| {
+        (
+            (point.x as f64 * 1000.0).round() as i64,
+            (point.y as f64 * 1000.0).round() as i64,
+        )
+    };
+    let mut edges: HashMap<EdgeKey, (usize, [Pos2; 2])> = HashMap::new();
+    let (triangles, _) = mesh.indices.as_chunks::<3>();
+    for triangle in triangles {
+        let points = [
+            mesh.vertices[triangle[0] as usize].pos,
+            mesh.vertices[triangle[1] as usize].pos,
+            mesh.vertices[triangle[2] as usize].pos,
+        ];
+        for edge in 0..3 {
+            let segment = [points[edge], points[(edge + 1) % 3]];
+            let keys = [key(segment[0]), key(segment[1])];
+            let edge_key = if keys[0] <= keys[1] {
+                (keys[0], keys[1])
+            } else {
+                (keys[1], keys[0])
+            };
+            edges
+                .entry(edge_key)
+                .and_modify(|(count, _)| *count += 1)
+                .or_insert((1, segment));
+        }
+    }
+    edges
+        .into_values()
+        .filter_map(|(count, segment)| (count == 1).then_some(segment))
+        .collect()
+}
 #[cfg(test)]
 fn fluid_mesh(
     viewport: Rect,
@@ -202,19 +245,18 @@ fn fluid_mesh(
     regions: &[FluidRegion],
     particle_radius_meters: f32,
 ) -> Mesh {
-    fluid_mesh_selected(viewport, camera, regions, particle_radius_meters, &[])
+    fluid_mesh_with_selection(viewport, camera, regions, particle_radius_meters, &[]).0
 }
 
-fn fluid_mesh_selected(
+fn fluid_mesh_with_selection(
     viewport: Rect,
     camera: Camera,
     regions: &[FluidRegion],
     particle_radius_meters: f32,
     selected: &[ObjectId],
-) -> Mesh {
-    let mut mesh = Mesh::default();
+) -> (Mesh, Vec<[Pos2; 2]>) {
     if regions.iter().all(|region| region.particles.is_empty()) {
-        return mesh;
+        return (Mesh::default(), Vec::new());
     }
     let (_, cell_size, kernel_radius) = fluid_field_scale(camera, particle_radius_meters);
     let min_x = viewport.left() - kernel_radius;
@@ -260,19 +302,15 @@ fn fluid_mesh_selected(
     let colors: Vec<_> = regions
         .iter()
         .map(|region| {
-            let color = Color32::from_rgba_unmultiplied(
+            Color32::from_rgba_unmultiplied(
                 region.color[0],
                 region.color[1],
                 region.color[2],
                 region.color[3],
-            );
-            if selected.contains(&region.id) {
-                mix_color(color, SELECTED, 0.45)
-            } else {
-                color
-            }
+            )
         })
         .collect();
+    let mut region_meshes = vec![Mesh::default(); regions.len()];
     for row in 0..rows - 1 {
         for column in 0..columns - 1 {
             let top_left = row * columns + column;
@@ -301,7 +339,7 @@ fn fluid_mesh_selected(
                 .map(|field| [field[top_left], field[top_right], field[bottom_right]])
                 .collect();
             append_multi_material_contour(
-                &mut mesh,
+                &mut region_meshes,
                 [points[0], points[1], points[2]],
                 [values[0], values[1], values[2]],
                 &first_values,
@@ -312,7 +350,7 @@ fn fluid_mesh_selected(
                 .map(|field| [field[top_left], field[bottom_right], field[bottom_left]])
                 .collect();
             append_multi_material_contour(
-                &mut mesh,
+                &mut region_meshes,
                 [points[0], points[2], points[3]],
                 [values[0], values[2], values[3]],
                 &second_values,
@@ -320,7 +358,18 @@ fn fluid_mesh_selected(
             );
         }
     }
-    mesh
+    let mut mesh = Mesh::default();
+    let mut outlines = Vec::new();
+    for (region, region_mesh) in regions.iter().zip(region_meshes) {
+        if selected.contains(&region.id) {
+            outlines.extend(liquid_boundary(&region_mesh));
+        }
+        let base = mesh.vertices.len() as u32;
+        mesh.vertices.extend(region_mesh.vertices);
+        mesh.indices
+            .extend(region_mesh.indices.into_iter().map(|index| base + index));
+    }
+    (mesh, outlines)
 }
 
 pub fn draw_scene(
@@ -342,7 +391,7 @@ pub fn draw_scene(
             Stroke::new(1.5, Color32::from_rgb(91, 73, 71)),
         );
     }
-    let mesh = fluid_mesh_selected(
+    let (mesh, liquid_outlines) = fluid_mesh_with_selection(
         viewport,
         camera,
         &scene.fluids,
@@ -351,6 +400,9 @@ pub fn draw_scene(
     );
     if !mesh.indices.is_empty() {
         painter.add(EguiShape::mesh(mesh));
+    }
+    for segment in liquid_outlines {
+        painter.line_segment(segment, Stroke::new(2.0, SELECTED));
     }
     for body in &scene.bodies {
         draw_body(painter, viewport, camera, body, selected.contains(&body.id));
@@ -1067,8 +1119,25 @@ mod tests {
     use super::*;
     use crate::model::{FLUID_PARTICLE_RADIUS, FluidParticle};
 
+    fn append_test_material_contour(
+        mesh: &mut Mesh,
+        points: [Pos2; 3],
+        values: [f32; 3],
+        region_values: &[[f32; 3]],
+        colors: &[Color32],
+    ) {
+        let mut meshes = vec![Mesh::default(); colors.len()];
+        append_multi_material_contour(&mut meshes, points, values, region_values, colors);
+        for part in meshes {
+            let base = mesh.vertices.len() as u32;
+            mesh.vertices.extend(part.vertices);
+            mesh.indices
+                .extend(part.indices.into_iter().map(|index| base + index));
+        }
+    }
+
     #[test]
-    fn liquid_hit_testing_covers_the_mesh_and_selection_changes_its_color() {
+    fn liquid_hit_testing_covers_the_mesh_and_selection_only_adds_its_boundary() {
         let viewport = Rect::from_min_size(Pos2::ZERO, eframe::egui::vec2(400.0, 300.0));
         let camera = Camera::from(crate::model::CameraState {
             center: Vec2::ZERO,
@@ -1097,8 +1166,10 @@ mod tests {
             None
         );
 
-        let highlighted = fluid_mesh_selected(viewport, camera, &regions, 0.08, &[1]);
-        assert_ne!(mesh.vertices[0].color, highlighted.vertices[0].color);
+        let (highlighted, outlines) =
+            fluid_mesh_with_selection(viewport, camera, &regions, 0.08, &[1]);
+        assert!(!outlines.is_empty());
+        assert_eq!(mesh.vertices[0].color, highlighted.vertices[0].color);
     }
 
     #[test]
@@ -1230,7 +1301,7 @@ mod tests {
     #[test]
     fn fluid_material_boundary_is_interpolated() {
         let mut mesh = Mesh::default();
-        append_multi_material_contour(
+        append_test_material_contour(
             &mut mesh,
             [pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(0.0, 10.0)],
             [1.0; 3],
@@ -1272,7 +1343,7 @@ mod tests {
     #[test]
     fn three_fluid_materials_have_interpolated_sharp_boundaries() {
         let mut mesh = Mesh::default();
-        append_multi_material_contour(
+        append_test_material_contour(
             &mut mesh,
             [pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(0.0, 10.0)],
             [1.0; 3],
