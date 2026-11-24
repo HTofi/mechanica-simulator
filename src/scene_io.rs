@@ -199,6 +199,7 @@ mod tests {
         let mut scene = Scene {
             sky_top: [20, 40, 80, 255],
             sky_bottom: [90, 120, 160, 255],
+            gravitational_constant: 0.02,
             camera: Some(CameraState {
                 center: Vec2::new(4.0, -2.0),
                 pixels_per_meter: 240.0,
@@ -218,6 +219,7 @@ mod tests {
             Shape::Circle { radius: 1.0 },
             Vec2::new(2.0, 3.0),
         ));
+        scene.bodies[0].attraction = true;
         scene.joints.push(Joint {
             id: 8,
             body_a: None,

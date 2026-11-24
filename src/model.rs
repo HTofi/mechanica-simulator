@@ -214,6 +214,8 @@ pub struct Body {
     pub restitution: f32,
     pub color: [u8; 4],
     pub ccd: bool,
+    #[serde(default)]
+    pub attraction: bool,
 }
 
 impl Body {
@@ -232,6 +234,7 @@ impl Body {
             restitution: 0.1,
             color: [83, 156, 214, 255],
             ccd: false,
+            attraction: false,
         }
     }
 
@@ -496,11 +499,15 @@ impl FluidRegion {
     }
 }
 
+pub const DEFAULT_GRAVITATIONAL_CONSTANT: f32 = 0.01;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Scene {
     pub version: u32,
     pub name: String,
     pub gravity: Vec2,
+    #[serde(default = "default_gravitational_constant")]
+    pub gravitational_constant: f32,
     #[serde(default = "default_sky_top")]
     pub sky_top: [u8; 4],
     #[serde(default = "default_sky_bottom")]
@@ -536,6 +543,10 @@ pub struct Scene {
     pub tracers: Vec<Tracer>,
     #[serde(default)]
     pub fluids: Vec<FluidRegion>,
+}
+
+fn default_gravitational_constant() -> f32 {
+    DEFAULT_GRAVITATIONAL_CONSTANT
 }
 
 fn default_sky_top() -> [u8; 4] {
@@ -588,6 +599,7 @@ impl Default for Scene {
             version: SCENE_VERSION,
             name: "Untitled".into(),
             gravity: Vec2::new(0.0, -9.81),
+            gravitational_constant: default_gravitational_constant(),
             sky_top: default_sky_top(),
             sky_bottom: default_sky_bottom(),
             kill_radius: default_kill_radius(),
@@ -823,6 +835,11 @@ impl Scene {
         }
         if !self.gravity.is_finite() {
             return Err("Gravity must contain finite values".into());
+        }
+        if !self.gravitational_constant.is_finite()
+            || !(0.0..=1000.0).contains(&self.gravitational_constant)
+        {
+            return Err("Attraction G must be finite and between 0 and 1000".into());
         }
         if self.camera.is_some_and(|camera| {
             !camera.center.is_finite()
@@ -2084,6 +2101,10 @@ mod tests {
         assert_eq!(legacy.max_ccd_substeps, 1);
         assert_eq!(legacy.normalized_prediction_distance, 0.0);
         assert_eq!(legacy.normalized_allowed_linear_error, 0.0001);
+        assert_eq!(
+            legacy.gravitational_constant,
+            DEFAULT_GRAVITATIONAL_CONSTANT
+        );
         assert_eq!(legacy.sky_top, [82, 164, 226, 255]);
         assert_eq!(legacy.sky_bottom, [190, 222, 242, 255]);
         assert!(legacy.tracers.is_empty());
@@ -2148,6 +2169,18 @@ mod tests {
             },
             Scene {
                 normalized_allowed_linear_error: f32::INFINITY,
+                ..Scene::default()
+            },
+            Scene {
+                gravitational_constant: -0.001,
+                ..Scene::default()
+            },
+            Scene {
+                gravitational_constant: 1000.1,
+                ..Scene::default()
+            },
+            Scene {
+                gravitational_constant: f32::NAN,
                 ..Scene::default()
             },
         ] {

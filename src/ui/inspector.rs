@@ -286,6 +286,14 @@ pub fn show(
                     )
                     .changed();
                 ui.end_row();
+                ui.label("Attraction");
+                result.changed |= ui
+                    .checkbox(&mut body.attraction, "Newtonian gravity")
+                    .on_hover_text(
+                        "Attract other bodies and liquids using G × m₁ × m₂ / r²; dynamic bodies receive equal and opposite forces. Enabling both bodies does not double the pair force.",
+                    )
+                    .changed();
+                ui.end_row();
             });
         });
         ui.add_space(8.0);
@@ -326,6 +334,33 @@ pub fn show(
                         DragValue::new(&mut scene.gravity.y)
                             .speed(0.1)
                             .suffix(" m/s²"),
+                    )
+                    .changed();
+                ui.end_row();
+                ui.label("Attraction G");
+                result.changed |= ui
+                    .add(
+                        DragValue::new(&mut scene.gravitational_constant)
+                            .speed(0.001)
+                            .range(0.0..=1000.0)
+                            .max_decimals(4)
+                            .suffix(" m³/(kg·s²)"),
+                    )
+                    .on_hover_text(
+                        "Global gravitational constant for attraction-enabled bodies; sandbox-scaled rather than the real-world value",
+                    )
+                    .changed();
+                ui.end_row();
+                ui.label("Liquid particle radius");
+                result.changed |= ui
+                    .add(
+                        DragValue::new(&mut scene.fluid_particle_radius)
+                            .range(0.02..=0.25)
+                            .speed(0.005)
+                            .suffix(" m"),
+                    )
+                    .on_hover_text(
+                        "Set Salva particle size and future liquid grid spacing; smaller particles have less mass but cost more",
                     )
                     .changed();
                 ui.end_row();

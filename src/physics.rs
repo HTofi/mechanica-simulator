@@ -1,15 +1,19 @@
 use crate::model::{Body, BodyType, FluidParticle, JointKind, ObjectId, Scene, Shape, Vec2};
 use rapier2d::prelude::*;
+use salva2d::TimestepManager;
+use salva2d::geometry::ParticlesContacts;
 use salva2d::integrations::rapier::{ColliderSampling, FluidsPipeline};
 use salva2d::math::Vector as SalvaVector;
 use salva2d::object::interaction_groups::InteractionGroups as SalvaInteractionGroups;
 use salva2d::object::{Boundary, Fluid, FluidHandle};
 use salva2d::sampling::shape_surface_ray_sample;
-use salva2d::solver::XSPHViscosity;
+use salva2d::solver::{NonPressureForce, XSPHViscosity};
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 
 pub const FIXED_DT: f32 = 1.0 / 120.0;
 const MAX_STEPS_PER_FRAME: usize = 16;
+const MIN_ATTRACTION_DISTANCE: f32 = 0.05;
 
 #[derive(Clone, Copy, Debug)]
 pub struct MouseDrag {
@@ -92,6 +96,68 @@ fn bodies_fixed_to_static(scene: &Scene) -> HashSet<ObjectId> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct AttractionSource {
+    body: ObjectId,
+    position: SalvaVector<f32>,
+    mass: f32,
+}
+
+#[derive(Default)]
+struct AttractionParameters {
+    gravitational_constant: f32,
+    time_step: f32,
+    sources: Vec<AttractionSource>,
+    reactions: HashMap<ObjectId, SalvaVector<f32>>,
+}
+
+struct AttractionForce {
+    shared: Arc<Mutex<AttractionParameters>>,
+}
+
+impl NonPressureForce for AttractionForce {
+    fn solve(
+        &mut self,
+        _timestep: &TimestepManager,
+        _kernel_radius: f32,
+        _fluid_fluid_contacts: &ParticlesContacts,
+        _fluid_boundaries_contacts: &ParticlesContacts,
+        fluid: &mut Fluid,
+        _boundaries: &[Boundary],
+        _densities: &[f32],
+    ) {
+        let mut parameters = self.shared.lock().unwrap();
+        if parameters.gravitational_constant <= 0.0 || parameters.sources.is_empty() {
+            return;
+        }
+        let AttractionParameters {
+            gravitational_constant,
+            time_step,
+            sources,
+            reactions,
+        } = &mut *parameters;
+        for index in 0..fluid.positions.len() {
+            if fluid.deleted_particles_mask()[index] {
+                continue;
+            }
+            let particle_mass = fluid.particle_mass(index);
+            for source in sources.iter() {
+                let offset = source.position - fluid.positions[index];
+                let distance_squared = offset.norm_squared();
+                if distance_squared <= f32::EPSILON {
+                    continue;
+                }
+                let direction = offset / distance_squared.sqrt();
+                let force = direction
+                    * (*gravitational_constant * source.mass * particle_mass
+                        / distance_squared.max(MIN_ATTRACTION_DISTANCE.powi(2)));
+                fluid.accelerations[index] += force / particle_mass;
+                *reactions.entry(source.body).or_default() -= force * *time_step;
+            }
+        }
+    }
+}
+
 pub struct Physics {
     pub world: PhysicsWorld,
     handles: HashMap<ObjectId, RigidBodyHandle>,
@@ -101,6 +167,7 @@ pub struct Physics {
     previous: HashMap<ObjectId, Pose>,
     current: HashMap<ObjectId, Pose>,
     fluids: FluidsPipeline,
+    attraction: Arc<Mutex<AttractionParameters>>,
     fluid_handles: HashMap<ObjectId, FluidHandle>,
     fluid_previous: HashMap<ObjectId, Vec<Vec2>>,
     fluid_current: HashMap<ObjectId, Vec<Vec2>>,
@@ -124,6 +191,7 @@ impl Physics {
             previous: HashMap::new(),
             current: HashMap::new(),
             fluids: FluidsPipeline::new(scene.fluid_particle_radius, 2.0),
+            attraction: Arc::new(Mutex::new(AttractionParameters::default())),
             fluid_handles: HashMap::new(),
             fluid_previous: HashMap::new(),
             fluid_current: HashMap::new(),
@@ -145,6 +213,7 @@ impl Physics {
         self.fluids = FluidsPipeline::new(scene.fluid_particle_radius, 2.0);
         self.fluids.liquid_world.boundary_force_coefficient =
             scene.fluid_boundary_force_coefficient;
+        self.attraction = Arc::new(Mutex::new(AttractionParameters::default()));
         self.fluid_handles.clear();
         self.fluid_previous.clear();
         self.fluid_current.clear();
@@ -229,6 +298,12 @@ impl Physics {
                 region.viscosity,
                 region.viscosity,
             )));
+            if scene.gravitational_constant > 0.0 && scene.bodies.iter().any(|body| body.attraction)
+            {
+                fluid.nonpressure_forces.push(Box::new(AttractionForce {
+                    shared: Arc::clone(&self.attraction),
+                }));
+            }
             fluid.velocities = region
                 .particles
                 .iter()
@@ -356,6 +431,47 @@ impl Physics {
         }
     }
 
+    fn update_fluid_attraction(&mut self, scene: &Scene) {
+        let mut parameters = self.attraction.lock().unwrap();
+        parameters.gravitational_constant = scene.gravitational_constant;
+        parameters.time_step = self.world.integration_parameters.dt;
+        parameters.reactions.clear();
+        parameters.sources.clear();
+        if scene.gravitational_constant <= 0.0 {
+            return;
+        }
+        for body in &scene.bodies {
+            if !body.attraction {
+                continue;
+            }
+            if let Some(rigid_body) = self.rigid_body(body.id) {
+                parameters.sources.push(AttractionSource {
+                    body: body.id,
+                    position: SalvaVector::new(
+                        rigid_body.center_of_mass().x,
+                        rigid_body.center_of_mass().y,
+                    ),
+                    mass: body.shape.area() * body.density,
+                });
+            }
+        }
+    }
+
+    fn apply_fluid_attraction_reactions(&mut self) {
+        let reactions: Vec<_> = self.attraction.lock().unwrap().reactions.drain().collect();
+        for (id, impulse) in reactions {
+            let Some(handle) = self.handles.get(&id).copied() else {
+                continue;
+            };
+            if let Some(body) = self.world.bodies.get_mut(handle)
+                && body.is_dynamic()
+            {
+                let center = body.center_of_mass();
+                body.apply_impulse_at_point(vector(salva_vec2(impulse)), center, true);
+            }
+        }
+    }
+
     pub fn step(&mut self, scene: &mut Scene, mouse_drag: Option<MouseDrag>) -> usize {
         self.previous.clone_from(&self.current);
         self.fluid_previous.clone_from(&self.fluid_current);
@@ -384,12 +500,14 @@ impl Physics {
             self.apply_forces(scene, mouse_drag);
             self.world.step();
             if !self.fluid_handles.is_empty() {
+                self.update_fluid_attraction(scene);
                 self.fluids.step(
                     &self.world.gravity,
                     self.world.integration_parameters.dt,
                     &self.world.colliders,
                     &mut self.world.bodies,
                 );
+                self.apply_fluid_attraction_reactions();
                 self.collide_fluids_with_large_static(scene.fluid_particle_radius);
             }
         }
@@ -591,6 +709,55 @@ impl Physics {
         }
     }
 
+    fn apply_pairwise_attraction(
+        &self,
+        scene: &Scene,
+        applications: &mut Vec<(RigidBodyHandle, Vector, Vector)>,
+    ) {
+        if scene.gravitational_constant <= 0.0 {
+            return;
+        }
+        for (source_index, source_model) in scene.bodies.iter().enumerate() {
+            if !source_model.attraction {
+                continue;
+            }
+            let Some(source_handle) = self.handles.get(&source_model.id).copied() else {
+                continue;
+            };
+            let Some(source) = self.world.bodies.get(source_handle) else {
+                continue;
+            };
+            let source_center = source.center_of_mass();
+            let source_mass = source_model.shape.area() * source_model.density;
+            for (target_index, target_model) in scene.bodies.iter().enumerate() {
+                if target_index == source_index
+                    || (target_model.attraction && target_index < source_index)
+                {
+                    continue;
+                }
+                let Some(target) = self
+                    .handles
+                    .get(&target_model.id)
+                    .and_then(|handle| self.world.bodies.get(*handle))
+                else {
+                    continue;
+                };
+                let target_center = target.center_of_mass();
+                let offset = target_center - source_center;
+                let distance_squared = offset.length_squared();
+                if distance_squared <= f32::EPSILON {
+                    continue;
+                }
+                let target_mass = target_model.shape.area() * target_model.density;
+                let magnitude = scene.gravitational_constant * source_mass * target_mass
+                    / distance_squared.max(MIN_ATTRACTION_DISTANCE.powi(2));
+                let force = offset / distance_squared.sqrt() * magnitude;
+                applications.push((source_handle, source_center, force));
+                applications.push((self.handles[&target_model.id], target_center, -force));
+            }
+        }
+    }
+
     fn apply_forces(&mut self, scene: &Scene, mouse_drag: Option<MouseDrag>) {
         for (_, body) in self.world.bodies.iter_mut() {
             body.reset_forces(false);
@@ -614,6 +781,7 @@ impl Physics {
                 applications.push((handle_b, point_b, -force_a));
             }
         }
+        self.apply_pairwise_attraction(scene, &mut applications);
         if let Some(drag) = mouse_drag
             && let Some(handle) = self.handles.get(&drag.body).copied()
             && let Some(body) = self.world.bodies.get(handle)
@@ -1275,6 +1443,116 @@ mod tests {
             max_angular_speed < 30.0,
             "maximum angular speed was {max_angular_speed}"
         );
+    }
+
+    fn attraction_pair_scene() -> Scene {
+        let mut scene = Scene {
+            gravity: Vec2::ZERO,
+            gravitational_constant: 0.01,
+            substeps: 1,
+            ..Scene::default()
+        };
+        let mut source = Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::new(-1.0, 0.0));
+        source.attraction = true;
+        scene.bodies.push(source);
+        scene.bodies.push(Body::new(
+            2,
+            Shape::Circle { radius: 0.5 },
+            Vec2::new(1.0, 0.0),
+        ));
+        scene
+    }
+
+    #[test]
+    fn attraction_is_pairwise_and_does_not_double_when_both_are_enabled() {
+        let mut scene = attraction_pair_scene();
+        let mut physics = Physics::new(&scene);
+        physics.step(&mut scene, None);
+        let source_velocity = physics.rigid_body(1).unwrap().linvel().x;
+        let target_velocity = physics.rigid_body(2).unwrap().linvel().x;
+        assert!(source_velocity > 0.0 && target_velocity < 0.0);
+        assert!((source_velocity + target_velocity).abs() < 1.0e-6);
+
+        let mut both = attraction_pair_scene();
+        both.bodies[1].attraction = true;
+        let mut both_physics = Physics::new(&both);
+        both_physics.step(&mut both, None);
+        assert!((both_physics.rigid_body(1).unwrap().linvel().x - source_velocity).abs() < 1.0e-6);
+        assert!((both_physics.rigid_body(2).unwrap().linvel().x - target_velocity).abs() < 1.0e-6);
+    }
+
+    fn attracted_velocity(distance: f32, target_density: f32) -> f32 {
+        let mut scene = Scene {
+            gravity: Vec2::ZERO,
+            gravitational_constant: 0.01,
+            substeps: 1,
+            ..Scene::default()
+        };
+        let mut source = Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO);
+        source.body_type = BodyType::Static;
+        source.attraction = true;
+        scene.bodies.push(source);
+        let mut target = Body::new(2, Shape::Circle { radius: 0.5 }, Vec2::new(distance, 0.0));
+        target.density = target_density;
+        scene.bodies.push(target);
+        let mut physics = Physics::new(&scene);
+        physics.step(&mut scene, None);
+        physics.rigid_body(2).unwrap().linvel().x
+    }
+
+    #[test]
+    fn attraction_scales_force_with_mass_and_inverse_square_distance() {
+        let light = attracted_velocity(2.0, 1000.0);
+        let heavy = attracted_velocity(2.0, 2000.0);
+        assert!(light < 0.0);
+        assert!((light - heavy).abs() < 1.0e-6);
+        let near = attracted_velocity(1.0, 1000.0);
+        assert!(
+            (near / light - 4.0).abs() < 1.0e-5,
+            "near {near}, light {light}, ratio {}",
+            near / light
+        );
+    }
+
+    #[test]
+    fn attraction_pulls_liquid_and_applies_reaction_to_its_source() {
+        let mut scene = Scene {
+            gravity: Vec2::ZERO,
+            gravitational_constant: 0.01,
+            substeps: 1,
+            fluid_boundary_force_coefficient: 0.0,
+            ..Scene::default()
+        };
+        let mut source = Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO);
+        source.attraction = true;
+        scene.bodies.push(source);
+        scene.fluids.push(crate::model::FluidRegion {
+            id: 2,
+            name: "Liquid".into(),
+            density: 1000.0,
+            viscosity: crate::model::DEFAULT_FLUID_VISCOSITY,
+            color: [60, 140, 240, 220],
+            particles: vec![FluidParticle {
+                position: Vec2::new(1.0, 0.0),
+                velocity: Vec2::ZERO,
+            }],
+        });
+        let mut physics = Physics::new(&scene);
+        for _ in 0..2 {
+            physics.step(&mut scene, None);
+        }
+        physics.sync_scene(&mut scene, 1.0);
+        let fluid_velocity = scene.fluids[0].particles[0].velocity;
+        let source_velocity = physics.rigid_body(1).unwrap().linvel();
+        let (gravitational_constant, source_count) = {
+            let parameters = physics.attraction.lock().unwrap();
+            (parameters.gravitational_constant, parameters.sources.len())
+        };
+        assert!(
+            fluid_velocity.x < 0.0,
+            "fluid velocity {fluid_velocity:?}, source velocity {source_velocity:?}, G {gravitational_constant}, sources {source_count}"
+        );
+        assert!(physics.rigid_body(1).unwrap().linvel().x > 0.0);
     }
 
     #[test]

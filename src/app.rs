@@ -1096,6 +1096,8 @@ impl SandboxApp {
                 || result.delete_fluid.is_some()
                 || result.freeze_body.is_some()
             {
+                let particle_radius_changed =
+                    previous.fluid_particle_radius != self.scene.fluid_particle_radius;
                 let resized_body = result.resize_body.map(|(id, _, _)| id);
                 let reset_body =
                     (self.selected.len() == 1)
@@ -1135,6 +1137,10 @@ impl SandboxApp {
                     self.status = error;
                 }
                 let reset_body = reset_body.or(resized_body);
+                if particle_radius_changed {
+                    self.preferred_fluid_particle_radius = self.scene.fluid_particle_radius;
+                    self.save_preferences();
+                }
                 self.rebuild_after_edit();
                 if let Some(body) = reset_body {
                     self.traces.retain(|id, _| {
@@ -1882,20 +1888,6 @@ impl SandboxApp {
                         )
                         .on_hover_text(
                             "Geometric contact error tolerance, scaled by length unit; default 0.005",
-                        )
-                        .changed();
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Liquid particle radius");
-                    scene_changed |= ui
-                        .add(
-                            egui::DragValue::new(&mut self.scene.fluid_particle_radius)
-                                .range(0.02..=0.25)
-                                .speed(0.005)
-                                .suffix(" m"),
-                        )
-                        .on_hover_text(
-                            "Set Salva particle size and future liquid grid spacing; smaller particles have less mass but cost more",
                         )
                         .changed();
                 });
