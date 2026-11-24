@@ -1,4 +1,6 @@
 use crate::model::{Body, BodyType, FluidParticle, JointKind, ObjectId, Scene, Shape, Vec2};
+use rapier2d::parry::query::{NonlinearRigidMotion, cast_shapes_nonlinear};
+use rapier2d::parry::shape::Ball;
 use rapier2d::prelude::*;
 use salva2d::integrations::rapier::{ColliderSampling, FluidsPipeline};
 use salva2d::math::Vector as SalvaVector;
@@ -59,6 +61,40 @@ impl SimulationClock {
 struct Pose {
     position: Vec2,
     rotation: f32,
+}
+
+struct SweepCollider<'a> {
+    shape: &'a dyn rapier2d::parry::shape::Shape,
+    body: Option<&'a RigidBody>,
+    current: rapier2d::math::Pose,
+    motion: NonlinearRigidMotion,
+    swept_aabb: rapier2d::parry::bounding_volume::Aabb,
+}
+
+impl<'a> SweepCollider<'a> {
+    fn new(
+        shape: &'a dyn rapier2d::parry::shape::Shape,
+        body: Option<&'a RigidBody>,
+        previous: rapier2d::math::Pose,
+        current: rapier2d::math::Pose,
+        particle_radius: f32,
+    ) -> Self {
+        let motion = NonlinearRigidMotion::new(
+            previous,
+            Vector::ZERO,
+            current.translation - previous.translation,
+            shortest_angle(previous.rotation.angle(), current.rotation.angle()),
+        );
+        let mut swept_aabb = shape.compute_aabb(&previous);
+        swept_aabb.merge(&shape.compute_aabb(&current));
+        Self {
+            shape,
+            body,
+            current,
+            motion,
+            swept_aabb: swept_aabb.loosened(particle_radius),
+        }
+    }
 }
 
 fn bodies_fixed_to_static(scene: &Scene) -> HashSet<ObjectId> {
@@ -303,6 +339,184 @@ impl Physics {
         }
     }
 
+    fn collider_poses(&self) -> HashMap<ColliderHandle, rapier2d::math::Pose> {
+        self.colliders
+            .values()
+            .filter_map(|handle| {
+                self.world
+                    .colliders
+                    .get(*handle)
+                    .map(|collider| (*handle, *collider.position()))
+            })
+            .collect()
+    }
+
+    fn fluid_particle_positions(&self) -> HashMap<FluidHandle, Vec<SalvaVector<f32>>> {
+        self.fluid_handles
+            .values()
+            .filter_map(|handle| {
+                self.fluids
+                    .liquid_world
+                    .fluids()
+                    .get(*handle)
+                    .map(|fluid| (*handle, fluid.positions.clone()))
+            })
+            .collect()
+    }
+
+    fn collide_fluids_with_swept_solids(
+        &mut self,
+        previous_colliders: &HashMap<ColliderHandle, rapier2d::math::Pose>,
+        previous_fluids: &HashMap<FluidHandle, Vec<SalvaVector<f32>>>,
+        particle_radius: f32,
+    ) {
+        let mut colliders = Vec::new();
+        for (_, handle) in self
+            .colliders
+            .iter()
+            .filter(|(id, _)| !self.large_static.contains(*id))
+        {
+            let Some(previous) = previous_colliders.get(handle).copied() else {
+                continue;
+            };
+            let Some(collider) = self.world.colliders.get(*handle) else {
+                continue;
+            };
+            let current = *collider.position();
+            let body = collider
+                .parent()
+                .and_then(|parent| self.world.bodies.get(parent));
+            if let Some(compound) = collider.shape().as_compound() {
+                for (local, shape) in compound.shapes() {
+                    colliders.push(SweepCollider::new(
+                        shape.as_ref(),
+                        body,
+                        previous * *local,
+                        current * *local,
+                        particle_radius,
+                    ));
+                }
+            } else {
+                colliders.push(SweepCollider::new(
+                    collider.shape(),
+                    body,
+                    previous,
+                    current,
+                    particle_radius,
+                ));
+            }
+        }
+        let ball = Ball::new(particle_radius);
+        for handle in self.fluid_handles.values() {
+            let (Some(previous_positions), Some(fluid)) = (
+                previous_fluids.get(handle),
+                self.fluids.liquid_world.fluids_mut().get_mut(*handle),
+            ) else {
+                continue;
+            };
+            for index in 0..fluid.positions.len() {
+                if fluid.deleted_particles_mask()[index] {
+                    continue;
+                }
+                let Some(start) = previous_positions.get(index).copied() else {
+                    continue;
+                };
+                for _ in 0..3 {
+                    let mut corrected = false;
+                    for SweepCollider {
+                        shape,
+                        body,
+                        current,
+                        motion: wall_motion,
+                        swept_aabb: wall_aabb,
+                    } in &colliders
+                    {
+                        let end = fluid.positions[index];
+                        let particle_aabb = rapier2d::parry::bounding_volume::Aabb::new(
+                            Vector::new(start.x.min(end.x), start.y.min(end.y)),
+                            Vector::new(start.x.max(end.x), start.y.max(end.y)),
+                        )
+                        .loosened(particle_radius);
+                        if !wall_aabb.intersects(&particle_aabb) {
+                            continue;
+                        }
+                        let particle_motion = NonlinearRigidMotion::new(
+                            rapier2d::math::Pose::translation(start.x, start.y),
+                            Vector::ZERO,
+                            vector(salva_vec2(end - start)),
+                            0.0,
+                        );
+                        let Ok(Some(hit)) = cast_shapes_nonlinear(
+                            wall_motion,
+                            *shape,
+                            &particle_motion,
+                            &ball,
+                            0.0,
+                            1.0,
+                            true,
+                        ) else {
+                            continue;
+                        };
+                        if hit.normal1.length() <= f32::EPSILON {
+                            continue;
+                        }
+                        let (local_contact, local_normal) = if hit.time_of_impact <= f32::EPSILON {
+                            let (projection, _) = shape.project_point_and_get_feature(
+                                &wall_motion.start,
+                                vector(salva_vec2(start)),
+                            );
+                            let offset = vector(salva_vec2(start)) - projection.point;
+                            let distance = offset.length();
+                            if distance > f32::EPSILON {
+                                let direction = offset / distance;
+                                let normal = if projection.is_inside {
+                                    -direction
+                                } else {
+                                    direction
+                                };
+                                (
+                                    wall_motion.start.inverse_transform_point(projection.point),
+                                    wall_motion.start.rotation.inverse() * normal,
+                                )
+                            } else {
+                                (hit.witness1, hit.normal1)
+                            }
+                        } else {
+                            (hit.witness1, hit.normal1)
+                        };
+                        let contact = current.transform_point(local_contact);
+                        let normal = current.rotation * local_normal;
+                        let previous_contact = wall_motion.start.transform_point(local_contact);
+                        let wall_displacement = contact - previous_contact;
+                        let relative_displacement =
+                            vector(salva_vec2(end - start)) - wall_displacement;
+                        let tangent_displacement =
+                            relative_displacement - normal * relative_displacement.dot(normal);
+                        let corrected_position = contact
+                            + normal * particle_radius
+                            + tangent_displacement * (1.0 - hit.time_of_impact);
+                        fluid.positions[index] =
+                            SalvaVector::new(corrected_position.x, corrected_position.y);
+                        let wall_velocity =
+                            body.map_or(Vector::ZERO, |body| body.velocity_at_point(contact));
+                        let relative_velocity =
+                            vector(salva_vec2(fluid.velocities[index])) - wall_velocity;
+                        let normal_speed = relative_velocity.dot(normal);
+                        if normal_speed < 0.0 {
+                            let velocity =
+                                relative_velocity - normal * normal_speed + wall_velocity;
+                            fluid.velocities[index] = SalvaVector::new(velocity.x, velocity.y);
+                        }
+                        corrected = true;
+                    }
+                    if !corrected {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     fn collide_fluids_with_large_static(&mut self, particle_radius: f32) {
         let colliders: Vec<_> = self
             .large_static
@@ -381,9 +595,12 @@ impl Physics {
             self.refresh_large_static_sampling(scene);
         }
         for _ in 0..scene.substeps {
+            let previous_colliders =
+                (!self.fluid_handles.is_empty()).then(|| self.collider_poses());
             self.apply_forces(scene, mouse_drag);
             self.world.step();
             if !self.fluid_handles.is_empty() {
+                let previous_fluids = self.fluid_particle_positions();
                 self.fluids.step(
                     &self.world.gravity,
                     self.world.integration_parameters.dt,
@@ -391,6 +608,11 @@ impl Physics {
                     &mut self.world.bodies,
                 );
                 self.collide_fluids_with_large_static(scene.fluid_particle_radius);
+                self.collide_fluids_with_swept_solids(
+                    previous_colliders.as_ref().unwrap(),
+                    &previous_fluids,
+                    scene.fluid_particle_radius,
+                );
             }
         }
         for (id, handle) in &self.handles {
@@ -1275,6 +1497,151 @@ mod tests {
             max_angular_speed < 30.0,
             "maximum angular speed was {max_angular_speed}"
         );
+    }
+
+    fn single_particle_wall_scene(wall_position: Vec2, particle_position: Vec2) -> Scene {
+        let mut scene = Scene {
+            gravity: Vec2::ZERO,
+            substeps: 2,
+            fluid_particle_radius: 0.02,
+            ..Scene::default()
+        };
+        let mut wall = Body::new(
+            1,
+            Shape::Box {
+                half_extents: Vec2::new(0.15, 1.0),
+            },
+            wall_position,
+        );
+        wall.body_type = BodyType::Static;
+        scene.bodies.push(wall);
+        scene.fluids.push(crate::model::FluidRegion {
+            id: 2,
+            name: "Liquid".into(),
+            density: 1000.0,
+            viscosity: crate::model::DEFAULT_FLUID_VISCOSITY,
+            color: [60, 140, 240, 220],
+            particles: vec![FluidParticle {
+                position: particle_position,
+                velocity: Vec2::ZERO,
+            }],
+        });
+        scene
+    }
+
+    #[test]
+    fn fast_fine_particle_cannot_cross_a_wall() {
+        let mut scene = single_particle_wall_scene(Vec2::ZERO, Vec2::new(-0.5, 0.0));
+        scene.fluids[0].particles[0].velocity = Vec2::new(100.0, 20.0);
+        let mut physics = Physics::new(&scene);
+        physics.step(&mut scene, None);
+        physics.sync_scene(&mut scene, 1.0);
+        let particle = scene.fluids[0].particles[0];
+        assert!(
+            particle.position.x <= -0.169,
+            "particle ended at {:?}",
+            particle.position
+        );
+        assert!(particle.position.y > 0.1, "wall pinned tangential motion");
+        assert!((particle.velocity.y - 20.0).abs() < 1.0e-4);
+    }
+
+    #[test]
+    fn moving_wall_cannot_cross_a_stationary_fine_particle() {
+        let mut scene = single_particle_wall_scene(Vec2::new(-0.5, 0.0), Vec2::ZERO);
+        scene.fluid_boundary_force_coefficient = 0.0;
+        let wall = scene.body_mut(1).unwrap();
+        wall.body_type = BodyType::Dynamic;
+        wall.linear_velocity = Vec2::new(100.0, 0.0);
+        let mut physics = Physics::new(&scene);
+        physics.step(&mut scene, None);
+        physics.sync_scene(&mut scene, 1.0);
+        let wall_x = physics.rigid_body(1).unwrap().translation().x;
+        let position = scene.fluids[0].particles[0].position;
+        assert!(
+            position.x >= wall_x + 0.169,
+            "particle ended at {position:?}, wall center {wall_x}"
+        );
+    }
+
+    fn fine_tank_scene() -> Scene {
+        let mut scene = Scene {
+            gravity: Vec2::ZERO,
+            substeps: 2,
+            fluid_particle_radius: 0.02,
+            ..Scene::default()
+        };
+        let mut tank = Body::new(
+            1,
+            Shape::Polygon {
+                vertices: vec![
+                    Vec2::new(-2.0, 0.0),
+                    Vec2::new(2.0, 0.0),
+                    Vec2::new(2.0, 3.0),
+                    Vec2::new(1.7, 3.0),
+                    Vec2::new(1.7, 0.3),
+                    Vec2::new(-1.7, 0.3),
+                    Vec2::new(-1.7, 3.0),
+                    Vec2::new(-2.0, 3.0),
+                ],
+            },
+            Vec2::ZERO,
+        );
+        tank.body_type = BodyType::Static;
+        scene.bodies.push(tank);
+        scene.fluids.push(
+            crate::model::FluidRegion::from_rect_with_radius(
+                2,
+                Vec2::new(-1.5, 0.5),
+                Vec2::new(1.5, 2.0),
+                0.02,
+            )
+            .unwrap(),
+        );
+        scene
+    }
+
+    fn assert_fine_tank_contains_liquid(scene: &Scene) {
+        let tank = scene.body(1).unwrap();
+        let escaped = scene.fluids[0]
+            .particles
+            .iter()
+            .filter(|particle| {
+                let local = tank.local_point(particle.position);
+                (local.x < -1.8 || local.x > 1.8) && local.y < 3.0
+            })
+            .count();
+        assert_eq!(escaped, 0, "{escaped} fine particles escaped the tank");
+    }
+
+    #[test]
+    fn sloshing_fine_liquid_cannot_enter_concave_tank_walls() {
+        let mut scene = fine_tank_scene();
+        for particle in &mut scene.fluids[0].particles {
+            particle.velocity = Vec2::new(12.0, 0.0);
+        }
+        let mut physics = Physics::new(&scene);
+        for _ in 0..30 {
+            physics.step(&mut scene, None);
+        }
+        physics.sync_scene(&mut scene, 1.0);
+        assert_fine_tank_contains_liquid(&scene);
+    }
+
+    #[test]
+    fn moving_concave_tank_contains_fine_liquid_without_extra_substeps() {
+        let mut scene = fine_tank_scene();
+        scene.fluid_boundary_force_coefficient = 0.0;
+        let tank = scene.body_mut(1).unwrap();
+        tank.body_type = BodyType::Dynamic;
+        tank.linear_velocity = Vec2::new(4.0, 0.0);
+        let mut physics = Physics::new(&scene);
+        for _ in 0..30 {
+            physics.step(&mut scene, None);
+        }
+        physics.sync_scene(&mut scene, 1.0);
+        assert_eq!(physics.world.integration_parameters.dt, FIXED_DT / 2.0);
+        assert_fine_tank_contains_liquid(&scene);
     }
 
     #[test]
