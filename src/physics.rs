@@ -292,6 +292,13 @@ impl Physics {
         let Some(new_body) = scene.body(previous.id).cloned() else {
             return;
         };
+        if concave_polygon(&previous.shape)
+            && self.reseed_contained_fluid(previous, scale, &new_body, scene)
+        {
+            self.capture_fluid_positions();
+            self.sync_fluids(scene, 1.0);
+            return;
+        }
         let (min, max) = previous.world_bounds();
         let margin = scene.fluid_particle_radius;
         for fluid in self.fluids.liquid_world.fluids_mut().values_mut() {
@@ -320,6 +327,110 @@ impl Physics {
         }
         self.capture_fluid_positions();
         self.sync_fluids(scene, 1.0);
+    }
+
+    fn reseed_contained_fluid(
+        &mut self,
+        previous: &Body,
+        scale: Vec2,
+        new_body: &Body,
+        scene: &Scene,
+    ) -> bool {
+        let radius = scene.fluid_particle_radius;
+        let (min, max) = previous.world_bounds();
+        let mut selected = Vec::new();
+        let mut average_velocities: HashMap<ObjectId, (Vec2, usize)> = HashMap::new();
+        for (id, handle) in &self.fluid_handles {
+            let Some(fluid) = self.fluids.liquid_world.fluids().get(*handle) else {
+                continue;
+            };
+            for index in 0..fluid.positions.len() {
+                if fluid.deleted_particles_mask()[index] {
+                    continue;
+                }
+                let position = salva_vec2(fluid.positions[index]);
+                if position.x >= min.x - radius
+                    && position.x <= max.x + radius
+                    && position.y >= min.y - radius
+                    && position.y <= max.y + radius
+                {
+                    selected.push((*id, *handle, index, previous.local_point(position)));
+                    let average = average_velocities.entry(*id).or_default();
+                    average.0 += salva_vec2(fluid.velocities[index]);
+                    average.1 += 1;
+                }
+            }
+        }
+        if selected.is_empty() {
+            return true;
+        }
+        selected.sort_by(|a, b| {
+            a.3.y
+                .total_cmp(&b.3.y)
+                .then_with(|| a.3.x.total_cmp(&b.3.x))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+
+        let colliders: Vec<_> = self
+            .colliders
+            .values()
+            .filter_map(|handle| self.world.colliders.get(*handle))
+            .map(|collider| {
+                let aabb = collider
+                    .shape()
+                    .compute_aabb(collider.position())
+                    .loosened(radius);
+                (collider, aabb)
+            })
+            .collect();
+        let (old_local_min, old_local_max) = previous.shape.local_bounds();
+        let local_min = old_local_min.scaled(scale);
+        let local_max = old_local_max.scaled(scale);
+        let spacing = radius * 2.0;
+        let columns = ((local_max.x - local_min.x) / spacing).ceil().max(1.0) as usize + 1;
+        let solid_rows = ((local_max.y - local_min.y) / spacing).ceil().max(0.0) as usize;
+        let max_rows = selected.len() + solid_rows + 16;
+        let mut candidates = Vec::with_capacity(selected.len());
+        for row in 0..max_rows {
+            let y = local_min.y + radius + row as f32 * spacing;
+            for column in 0..columns {
+                let x = local_min.x + radius + column as f32 * spacing;
+                if x > local_max.x - radius {
+                    break;
+                }
+                let world = new_body.world_point(Vec2::new(x, y));
+                let point = vector(world);
+                if colliders.iter().all(|(collider, aabb)| {
+                    if !aabb.contains_local_point(point) {
+                        return true;
+                    }
+                    let (projection, _) = collider
+                        .shape()
+                        .project_point_and_get_feature(collider.position(), point);
+                    !projection.is_inside && (point - projection.point).length() >= radius * 0.95
+                }) {
+                    candidates.push(world);
+                    if candidates.len() == selected.len() {
+                        break;
+                    }
+                }
+            }
+            if candidates.len() == selected.len() {
+                break;
+            }
+        }
+        if candidates.len() != selected.len() {
+            return false;
+        }
+        for ((id, handle, index, _), position) in selected.into_iter().zip(candidates) {
+            if let Some(fluid) = self.fluids.liquid_world.fluids_mut().get_mut(handle) {
+                fluid.positions[index] = SalvaVector::new(position.x, position.y);
+                let (sum, count) = average_velocities[&id];
+                let average = sum / count as f32;
+                fluid.velocities[index] = SalvaVector::new(average.x, average.y);
+            }
+        }
+        true
     }
 
     fn refresh_large_static_sampling(&mut self, scene: &Scene) {
@@ -390,6 +501,48 @@ impl Physics {
         }
     }
 
+    fn coupled_substeps(&self, scene: &Scene, mouse_drag: Option<MouseDrag>) -> usize {
+        if self.fluid_handles.is_empty() {
+            return scene.substeps as usize;
+        }
+        let mut max_speed = self
+            .fluids
+            .liquid_world
+            .fluids()
+            .values()
+            .flat_map(|fluid| &fluid.velocities)
+            .map(|velocity| velocity.norm())
+            .fold(0.0_f32, f32::max)
+            + scene.gravity.length() * FIXED_DT;
+        for (id, handle) in &self.handles {
+            let (Some(body), Some(collider)) = (
+                self.world.bodies.get(*handle),
+                self.colliders
+                    .get(id)
+                    .and_then(|handle| self.world.colliders.get(*handle)),
+            ) else {
+                continue;
+            };
+            let aabb = collider
+                .shape()
+                .compute_aabb(&rapier2d::math::Pose::IDENTITY);
+            let radius = Vec2::new(aabb.mins.x, aabb.mins.y)
+                .length()
+                .max(Vec2::new(aabb.mins.x, aabb.maxs.y).length())
+                .max(Vec2::new(aabb.maxs.x, aabb.mins.y).length())
+                .max(Vec2::new(aabb.maxs.x, aabb.maxs.y).length());
+            let mut speed = vec2(body.linvel()).length() + body.angvel().abs() * radius;
+            if let Some(drag) = mouse_drag.filter(|drag| drag.body == *id) {
+                let anchor = vec2(body.position().transform_point(vector(drag.local_anchor)));
+                speed += (drag.target - anchor).length() * 15.0;
+            }
+            max_speed = max_speed.max(speed);
+        }
+        let required =
+            (max_speed * FIXED_DT / (scene.fluid_particle_radius * 0.25)).ceil() as usize;
+        required.clamp(scene.substeps as usize, 64)
+    }
+
     pub fn step(&mut self, scene: &mut Scene, mouse_drag: Option<MouseDrag>) -> usize {
         self.previous.clone_from(&self.current);
         self.fluid_previous.clone_from(&self.fluid_current);
@@ -410,11 +563,12 @@ impl Physics {
         self.world
             .integration_parameters
             .normalized_allowed_linear_error = scene.normalized_allowed_linear_error;
-        self.world.integration_parameters.dt = FIXED_DT / scene.substeps as f32;
+        let substeps = self.coupled_substeps(scene, mouse_drag);
+        self.world.integration_parameters.dt = FIXED_DT / substeps as f32;
         if !self.large_static.is_empty() && !self.fluid_handles.is_empty() {
             self.refresh_large_static_sampling(scene);
         }
-        for _ in 0..scene.substeps {
+        for _ in 0..substeps {
             self.apply_forces(scene, mouse_drag);
             self.world.step();
             if !self.fluid_handles.is_empty() {
@@ -676,6 +830,18 @@ impl Physics {
             }
         }
     }
+}
+
+fn concave_polygon(shape: &Shape) -> bool {
+    let Shape::Polygon { vertices } = shape else {
+        return false;
+    };
+    let winding = crate::model::signed_area(vertices).signum();
+    vertices.iter().enumerate().any(|(index, a)| {
+        let b = vertices[(index + 1) % vertices.len()];
+        let c = vertices[(index + 2) % vertices.len()];
+        (b - *a).cross(c - b) * winding < -1.0e-6
+    })
 }
 
 fn spring_force(
@@ -1415,9 +1581,11 @@ mod tests {
         );
     }
 
-    fn resize_tank_scene() -> Scene {
+    fn resize_tank_scene(particle_radius: f32) -> Scene {
         let mut scene = Scene {
             gravity: Vec2::ZERO,
+            substeps: 2,
+            fluid_particle_radius: particle_radius,
             ..Scene::default()
         };
         let mut tank = Body::new(
@@ -1439,14 +1607,25 @@ mod tests {
         tank.body_type = BodyType::Static;
         scene.bodies.push(tank);
         scene.fluids.push(
-            crate::model::FluidRegion::from_rect(2, Vec2::new(-1.5, 0.5), Vec2::new(1.5, 2.0))
-                .unwrap(),
+            crate::model::FluidRegion::from_rect_with_radius(
+                2,
+                Vec2::new(-1.5, 0.5),
+                Vec2::new(1.5, 2.0),
+                particle_radius,
+            )
+            .unwrap(),
         );
         scene
     }
 
-    fn assert_horizontal_tank_shrink(fixed_x: f32, interior_min: f32, interior_max: f32) {
-        let mut scene = resize_tank_scene();
+    fn assert_horizontal_tank_shrink(
+        particle_radius: f32,
+        fixed_x: f32,
+        interior_min: f32,
+        interior_max: f32,
+    ) {
+        let mut scene = resize_tank_scene(particle_radius);
+        let particle_count = scene.fluids[0].particles.len();
         let mut physics = Physics::new(&scene);
         let stage_scale = 0.5_f32.powf(0.2);
         for _ in 0..5 {
@@ -1483,27 +1662,66 @@ mod tests {
                         && particle.position.x <= interior_max + 1.0e-4)
                         || particle.position.y > 3.0)
             }),
-            "actual x bounds {actual_min}..={actual_max}, expected {interior_min}..={interior_max}"
+            "radius {particle_radius}: actual x bounds {actual_min}..={actual_max}, expected {interior_min}..={interior_max}"
         );
 
         for _ in 0..30 {
             physics.step(&mut scene, None);
         }
         physics.sync_scene(&mut scene, 1.0);
-        assert!(scene.fluids[0].particles.iter().all(|particle| {
-            (particle.position.x >= interior_min - 0.2 && particle.position.x <= interior_max + 0.2)
-                || particle.position.y > 3.0
-        }));
+        assert_eq!(scene.fluids[0].particles.len(), particle_count);
+        assert!(
+            scene.fluids[0].particles.iter().all(|particle| {
+                (particle.position.x >= interior_min - 0.2
+                    && particle.position.x <= interior_max + 0.2)
+                    || particle.position.y > 3.0
+            }),
+            "radius {particle_radius}: particles escaped after settling"
+        );
     }
 
     #[test]
     fn shrinking_tank_from_right_keeps_liquid_inside() {
-        assert_horizontal_tank_shrink(-2.0, -2.0, 0.0);
+        for radius in [0.05, 0.02] {
+            assert_horizontal_tank_shrink(radius, -2.0, -2.0, 0.0);
+        }
     }
 
     #[test]
     fn shrinking_tank_from_left_keeps_liquid_inside() {
-        assert_horizontal_tank_shrink(2.0, 0.0, 2.0);
+        for radius in [0.05, 0.02] {
+            assert_horizontal_tank_shrink(radius, 2.0, 0.0, 2.0);
+        }
+    }
+
+    #[test]
+    fn moving_tank_keeps_fine_liquid_inside() {
+        for radius in [0.05, 0.02] {
+            let mut scene = resize_tank_scene(radius);
+            let settled = Physics::new(&scene);
+            assert_eq!(settled.coupled_substeps(&scene, None), 2);
+            scene.fluid_boundary_force_coefficient = 0.0;
+            let tank = scene.body_mut(1).unwrap();
+            tank.body_type = BodyType::Dynamic;
+            tank.linear_velocity = Vec2::new(4.0, 0.0);
+            let mut physics = Physics::new(&scene);
+            let expected_substeps = if radius == 0.02 { 7 } else { 3 };
+            assert_eq!(physics.coupled_substeps(&scene, None), expected_substeps);
+            for _ in 0..60 {
+                physics.step(&mut scene, None);
+            }
+            physics.sync_scene(&mut scene, 1.0);
+            let tank = scene.body(1).unwrap();
+            let escaped = scene.fluids[0]
+                .particles
+                .iter()
+                .filter(|particle| {
+                    let local = tank.local_point(particle.position);
+                    (local.x < -1.8 || local.x > 1.8) && local.y < 3.0
+                })
+                .count();
+            assert_eq!(escaped, 0, "radius {radius}: {escaped} particles escaped");
+        }
     }
 
     #[test]
