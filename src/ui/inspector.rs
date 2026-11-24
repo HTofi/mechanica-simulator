@@ -400,7 +400,7 @@ pub fn show(
                                 result.changed |= ui
                                     .add(
                                         DragValue::new(motor_torque)
-                                            .speed(0.5)
+                                            .speed(50.0)
                                             .range(0.0..=10000.0)
                                             .prefix("Max torque ")
                                             .suffix(" N·m"),
@@ -428,7 +428,7 @@ pub fn show(
                             result.changed |= ui
                                 .add(
                                     DragValue::new(stiffness)
-                                        .speed(0.5)
+                                        .speed(50.0)
                                         .range(0.01..=100000.0)
                                         .prefix("Stiffness ")
                                         .suffix(" N/m"),
@@ -437,7 +437,7 @@ pub fn show(
                             result.changed |= ui
                                 .add(
                                     DragValue::new(damping)
-                                        .speed(0.05)
+                                        .speed(5.0)
                                         .range(0.0..=10000.0)
                                         .prefix("Damping ")
                                         .suffix(" N·s/m"),
