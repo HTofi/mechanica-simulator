@@ -1129,21 +1129,13 @@ impl SandboxApp {
                     }
                     self.physics.freeze_body(id);
                 }
-                let mut resize_fluid = None;
-                if let Some((id, scale, fixed)) = result.resize_body {
-                    match self.scene.resize_body(id, scale, fixed) {
-                        Ok(()) => {
-                            resize_fluid = previous.body(id).cloned().map(|body| (body, scale));
-                        }
-                        Err(error) => self.status = error,
-                    }
+                if let Some((id, scale, fixed)) = result.resize_body
+                    && let Err(error) = self.scene.resize_body(id, scale, fixed)
+                {
+                    self.status = error;
                 }
                 let reset_body = reset_body.or(resized_body);
                 self.rebuild_after_edit();
-                if let Some((body, scale)) = resize_fluid {
-                    self.physics
-                        .resolve_fluid_resize(&body, scale, &mut self.scene);
-                }
                 if let Some(body) = reset_body {
                     self.traces.retain(|id, _| {
                         self.scene
@@ -1344,11 +1336,6 @@ impl SandboxApp {
                     self.dirty = true;
                 }
                 self.physics.rebuild(&self.scene);
-                self.physics.resolve_fluid_resize(
-                    previous.body(id).unwrap(),
-                    scale,
-                    &mut self.scene,
-                );
                 if !recorded {
                     self.traces.retain(|trace_id, _| {
                         self.scene
