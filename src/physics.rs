@@ -288,6 +288,40 @@ impl Physics {
         }
     }
 
+    pub fn resolve_fluid_resize(&mut self, previous: &Body, scale: Vec2, scene: &mut Scene) {
+        let Some(new_body) = scene.body(previous.id).cloned() else {
+            return;
+        };
+        let (min, max) = previous.world_bounds();
+        let margin = scene.fluid_particle_radius;
+        for fluid in self.fluids.liquid_world.fluids_mut().values_mut() {
+            for index in 0..fluid.positions.len() {
+                if fluid.deleted_particles_mask()[index] {
+                    continue;
+                }
+                let position = salva_vec2(fluid.positions[index]);
+                if position.x < min.x - margin
+                    || position.x > max.x + margin
+                    || position.y < min.y - margin
+                    || position.y > max.y + margin
+                {
+                    continue;
+                }
+                let local = previous.local_point(position);
+                let corrected = new_body.world_point(local.scaled(scale));
+                fluid.positions[index] = SalvaVector::new(corrected.x, corrected.y);
+                let velocity = salva_vec2(fluid.velocities[index]);
+                let scaled_velocity = velocity
+                    .rotate(-previous.rotation)
+                    .scaled(scale)
+                    .rotate(new_body.rotation);
+                fluid.velocities[index] = SalvaVector::new(scaled_velocity.x, scaled_velocity.y);
+            }
+        }
+        self.capture_fluid_positions();
+        self.sync_fluids(scene, 1.0);
+    }
+
     fn refresh_large_static_sampling(&mut self, scene: &Scene) {
         for id in &self.large_static {
             let Some(collider_handle) = self.colliders.get(id).copied() else {
@@ -1379,6 +1413,97 @@ mod tests {
                 .all(|particle| particle.position.is_finite() && particle.position.y > -0.2),
             "minimum y {min_y}"
         );
+    }
+
+    fn resize_tank_scene() -> Scene {
+        let mut scene = Scene {
+            gravity: Vec2::ZERO,
+            ..Scene::default()
+        };
+        let mut tank = Body::new(
+            1,
+            Shape::Polygon {
+                vertices: vec![
+                    Vec2::new(-2.0, 0.0),
+                    Vec2::new(2.0, 0.0),
+                    Vec2::new(2.0, 3.0),
+                    Vec2::new(1.7, 3.0),
+                    Vec2::new(1.7, 0.3),
+                    Vec2::new(-1.7, 0.3),
+                    Vec2::new(-1.7, 3.0),
+                    Vec2::new(-2.0, 3.0),
+                ],
+            },
+            Vec2::ZERO,
+        );
+        tank.body_type = BodyType::Static;
+        scene.bodies.push(tank);
+        scene.fluids.push(
+            crate::model::FluidRegion::from_rect(2, Vec2::new(-1.5, 0.5), Vec2::new(1.5, 2.0))
+                .unwrap(),
+        );
+        scene
+    }
+
+    fn assert_horizontal_tank_shrink(fixed_x: f32, interior_min: f32, interior_max: f32) {
+        let mut scene = resize_tank_scene();
+        let mut physics = Physics::new(&scene);
+        let stage_scale = 0.5_f32.powf(0.2);
+        for _ in 0..5 {
+            let previous = scene.body(1).unwrap().clone();
+            let (min, max) = previous.shape.local_bounds();
+            let fixed_x = if fixed_x < 0.0 { min.x } else { max.x };
+            scene
+                .resize_body(
+                    1,
+                    Vec2::new(stage_scale, 1.0),
+                    Vec2::new(fixed_x, (min.y + max.y) * 0.5),
+                )
+                .unwrap();
+            physics.rebuild(&scene);
+            physics.resolve_fluid_resize(&previous, Vec2::new(stage_scale, 1.0), &mut scene);
+            physics.step(&mut scene, None);
+            physics.sync_scene(&mut scene, 1.0);
+        }
+
+        let actual_min = scene.fluids[0]
+            .particles
+            .iter()
+            .map(|particle| particle.position.x)
+            .fold(f32::INFINITY, f32::min);
+        let actual_max = scene.fluids[0]
+            .particles
+            .iter()
+            .map(|particle| particle.position.x)
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            scene.fluids[0].particles.iter().all(|particle| {
+                particle.position.is_finite()
+                    && ((particle.position.x >= interior_min - 1.0e-4
+                        && particle.position.x <= interior_max + 1.0e-4)
+                        || particle.position.y > 3.0)
+            }),
+            "actual x bounds {actual_min}..={actual_max}, expected {interior_min}..={interior_max}"
+        );
+
+        for _ in 0..30 {
+            physics.step(&mut scene, None);
+        }
+        physics.sync_scene(&mut scene, 1.0);
+        assert!(scene.fluids[0].particles.iter().all(|particle| {
+            (particle.position.x >= interior_min - 0.2 && particle.position.x <= interior_max + 0.2)
+                || particle.position.y > 3.0
+        }));
+    }
+
+    #[test]
+    fn shrinking_tank_from_right_keeps_liquid_inside() {
+        assert_horizontal_tank_shrink(-2.0, -2.0, 0.0);
+    }
+
+    #[test]
+    fn shrinking_tank_from_left_keeps_liquid_inside() {
+        assert_horizontal_tank_shrink(2.0, 0.0, 2.0);
     }
 
     #[test]
