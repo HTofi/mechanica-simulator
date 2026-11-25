@@ -1556,6 +1556,82 @@ mod tests {
     }
 
     #[test]
+    fn uniformly_translating_disk_preserves_relative_liquid_motion() {
+        let mut relative_speeds = Vec::new();
+        for (velocity, fixed) in [
+            (Vec2::ZERO, true),
+            (Vec2::new(1.0, 0.6), false),
+            (Vec2::ZERO, false),
+        ] {
+            let mut scene = Scene {
+                gravity: Vec2::ZERO,
+                gravitational_constant: 0.002,
+                substeps: 2,
+                fluid_particle_radius: 0.04,
+                ..Scene::default()
+            };
+            let mut disk = Body::new(1, Shape::Circle { radius: 0.2329352 }, Vec2::ZERO);
+            disk.density = 10000.0;
+            disk.attraction = true;
+            disk.body_type = if fixed {
+                BodyType::Static
+            } else {
+                BodyType::Dynamic
+            };
+            disk.linear_velocity = velocity;
+            scene.bodies.push(disk);
+            let mut liquid = crate::model::FluidRegion::from_rect_with_radius(
+                2,
+                Vec2::new(-0.2, 0.25),
+                Vec2::new(0.2, 0.55),
+                0.04,
+            )
+            .unwrap();
+            for particle in &mut liquid.particles {
+                particle.velocity = velocity;
+            }
+            scene.fluids.push(liquid);
+            let mut physics = Physics::new(&scene);
+            for step in 0..240 {
+                if !fixed {
+                    let position = velocity * (FIXED_DT * step as f32);
+                    let body = physics.world.bodies.get_mut(physics.handles[&1]).unwrap();
+                    body.set_translation(vector(position), false);
+                    body.set_linvel(vector(velocity), true);
+                    body.set_angvel(0.0, true);
+                }
+                physics.step(&mut scene, None);
+            }
+            physics.sync_scene(&mut scene, 1.0);
+            let disk_velocity = physics.rigid_body(1).unwrap().linvel();
+            let mean_relative_speed = scene.fluids[0]
+                .particles
+                .iter()
+                .map(|particle| {
+                    (particle.velocity - vec2(disk_velocity)).length()
+                        / scene.fluids[0].particles.len() as f32
+                })
+                .sum::<f32>();
+            relative_speeds.push(mean_relative_speed);
+        }
+        let [fixed, translating, freely_moving] = relative_speeds[..] else {
+            unreachable!()
+        };
+        assert!(
+            translating < 0.05,
+            "translating source retained {translating} m/s relative motion"
+        );
+        assert!(
+            (translating - fixed).abs() < 0.03,
+            "fixed {fixed}, translating {translating}"
+        );
+        assert!(
+            (freely_moving - fixed).abs() < 0.03,
+            "fixed {fixed}, freely moving {freely_moving}"
+        );
+    }
+
+    #[test]
     fn fluid_tank_contains_particles_and_couples_dynamic_bodies() {
         let mut scene = crate::examples::fluid_tank();
         let mut dry_scene = scene.clone();

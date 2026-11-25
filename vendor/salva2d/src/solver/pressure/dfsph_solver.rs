@@ -396,9 +396,9 @@ where
                         .iter()
                     {
                         let v_i = fluid_i.velocities[c.i] + velocity_changes[c.i_model][c.i];
-                        // FIXME: take the velocity of j too?
+                        let v_j = boundaries[c.j_model].velocities[c.j];
 
-                        let dvel = v_i;
+                        let dvel = v_i - v_j;
                         *divergence_i += dvel.dot(&c.gradient)
                             * boundaries[c.j_model].volumes[c.j]
                             * fluid_i.density0;
