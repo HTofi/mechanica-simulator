@@ -18,6 +18,10 @@ fn main() -> eframe::Result<()> {
         run_benchmark();
         return Ok(());
     }
+    if std::env::args().any(|argument| argument == "--benchmark-liquid-scaling") {
+        run_liquid_scaling_benchmark();
+        return Ok(());
+    }
     let preferences = scene_io::load_preferences();
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
@@ -56,6 +60,17 @@ fn run_benchmark() {
     fluid_benchmark_case("Coupled liquid tank", examples::fluid_tank());
     fluid_benchmark_case("Coupled liquid ground", examples::fluid_ground());
     fluid_benchmark_case("Coupled liquid stress", examples::fluid_stress());
+}
+
+fn run_liquid_scaling_benchmark() {
+    let radius = model::Scene::default().fluid_particle_radius;
+    let spacing = radius * 2.0;
+    for rows in [1, 2, 4, 8, 12, 16, 20, 24, 32, 40, 48, 64, 96] {
+        let fluid_top = 0.5 + rows as f32 * spacing + 0.0001;
+        let scene =
+            examples::fluid_tank_scene("Liquid Scaling", 8.0, fluid_top + 0.5, fluid_top, 0);
+        fluid_benchmark_case("Liquid scaling", scene);
+    }
 }
 
 fn fluid_benchmark_case(label: &str, mut scene: model::Scene) {

@@ -205,7 +205,7 @@ pub fn fluid_ground() -> Scene {
     scene
 }
 
-fn fluid_tank_scene(
+pub(crate) fn fluid_tank_scene(
     name: &str,
     width: f32,
     wall_height: f32,

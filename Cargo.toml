@@ -5,6 +5,10 @@ edition = "2024"
 description = "A friendly native 2D physics sandbox for Linux"
 license = "MIT"
 
+[features]
+default = []
+parallel-liquid = ["salva2d/parallel"]
+
 [dependencies]
 eframe = "0.37"
 fastrand = "2.5"
