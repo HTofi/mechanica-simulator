@@ -98,6 +98,7 @@ pub struct SandboxApp {
     snap: bool,
     show_inspector: bool,
     inspector_width: f32,
+    inspector_drag_edit: bool,
     font_size: f32,
     font_size_draft: f32,
     button_color: [u8; 4],
@@ -193,6 +194,7 @@ impl SandboxApp {
             snap: preferences.snap,
             show_inspector: true,
             inspector_width: preferences.inspector_width,
+            inspector_drag_edit: false,
             font_size,
             font_size_draft: font_size,
             button_color: preferences.button_color,
@@ -289,6 +291,7 @@ impl SandboxApp {
         self.drag = None;
         self.selection_drag = None;
         self.resize_drag = None;
+        self.inspector_drag_edit = false;
         self.experiment = None;
         self.running = false;
         self.clock.reset();
@@ -419,6 +422,7 @@ impl SandboxApp {
         self.resize_drag = None;
         self.selected.clear();
         self.tool_state.clear();
+        self.inspector_drag_edit = false;
         self.clock.reset();
         for session in self.plots.values_mut() {
             session.clear(0.0);
@@ -490,6 +494,7 @@ impl SandboxApp {
         self.selection_drag = None;
         self.resize_drag = None;
         self.tool_state.clear();
+        self.inspector_drag_edit = false;
         self.rebuild_after_edit();
         traces::reset_traces(
             &mut self.traces,
@@ -1108,6 +1113,11 @@ impl SandboxApp {
 
     fn show_inspector(&mut self, ui: &mut Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
+            let value_drag_in_progress = ui.input(|input| {
+                input.pointer.button_down(PointerButton::Primary)
+                    || input.pointer.button_down(PointerButton::Middle)
+            });
+            let coalesce_edit = self.inspector_drag_edit;
             let previous = self.scene.clone();
             let locked = self.running;
             let result = inspector::show(ui, &mut self.scene, &self.selected, locked);
@@ -1149,7 +1159,9 @@ impl SandboxApp {
                                 })
                             })
                         });
-                self.history.record(&previous);
+                if !coalesce_edit {
+                    self.history.record(&previous);
+                }
                 self.dirty = true;
                 if let Some(id) = result.delete_joint {
                     self.scene.joints.retain(|joint| joint.id != id);
@@ -1197,6 +1209,8 @@ impl SandboxApp {
                     );
                 }
             }
+            self.inspector_drag_edit =
+                value_drag_in_progress && (self.inspector_drag_edit || edit_occurred);
         });
     }
 
@@ -2472,6 +2486,7 @@ mod tests {
             snap: false,
             show_inspector: true,
             inspector_width: 372.92578,
+            inspector_drag_edit: false,
             font_size: 20.0,
             font_size_draft: 20.0,
             button_color: [73, 73, 73, 255],
@@ -2830,6 +2845,53 @@ mod tests {
         assert_eq!(app.scene.body(id).unwrap().restitution, 1.0);
         assert_eq!(app.scene.body(1).unwrap().restitution, 1.0);
         assert_ne!(app.scene.body(id).unwrap().position, initial_position);
+        assert!(app.history.can_undo());
+        assert!(!app.history.can_redo());
+    }
+
+    #[test]
+    fn dragged_restitution_records_only_initial_and_final_values() {
+        let mut app = test_app(vec![Body::new(
+            1,
+            Shape::Box {
+                half_extents: Vec2::new(0.5, 0.5),
+            },
+            Vec2::ZERO,
+        )]);
+        app.selected = vec![1];
+        let context = egui::Context::default();
+        let start = Pos2::new(140.0, 365.0);
+        run_inspector(&mut app, &context, vec![]);
+        run_inspector(&mut app, &context, vec![egui::Event::PointerMoved(start)]);
+        run_inspector(&mut app, &context, vec![primary_button(start, true)]);
+
+        let mut intermediate_values = Vec::new();
+        for x in [145.0, 150.0, 160.0] {
+            run_inspector(
+                &mut app,
+                &context,
+                vec![egui::Event::PointerMoved(Pos2::new(x, start.y))],
+            );
+            intermediate_values.push(app.scene.body(1).unwrap().restitution);
+        }
+        let end = Pos2::new(160.0, start.y);
+        run_inspector(&mut app, &context, vec![primary_button(end, false)]);
+        let final_value = app.scene.body(1).unwrap().restitution;
+        assert!(
+            intermediate_values
+                .windows(2)
+                .any(|values| values[0] != values[1]),
+            "values: {intermediate_values:?}"
+        );
+        assert_ne!(final_value, 0.1);
+
+        app.undo();
+        assert_eq!(app.scene.body(1).unwrap().restitution, 0.1);
+        assert!(!app.history.can_undo());
+        run_inspector(&mut app, &context, vec![]);
+
+        app.redo();
+        assert_eq!(app.scene.body(1).unwrap().restitution, final_value);
         assert!(app.history.can_undo());
         assert!(!app.history.can_redo());
     }
