@@ -12,7 +12,7 @@ cargo build --release
 cargo build --release --features parallel-liquid
 ./target/release/physics-sandbox --benchmark
 ./target/release/physics-sandbox --benchmark-liquid-scaling
-for threads in 4 6 8; do
+for threads in 2 4 6 8; do
     RAYON_NUM_THREADS=$threads ./target/release/physics-sandbox --benchmark
     RAYON_NUM_THREADS=$threads ./target/release/physics-sandbox --benchmark-liquid-scaling
 done
@@ -22,23 +22,23 @@ The default build is serial. The `parallel-liquid` feature enables Salva's Rayon
 
 ## Scaling summary
 
-| Particles | Serial ms/step | Rayon 4 threads ms/step | Rayon 6 threads ms/step | Rayon 8 threads ms/step | Rayon 16 threads ms/step |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 45 | 0.452 | 2.921 | 2.956 | 3.164 | 3.725 |
-| 90 | 0.705 | 3.226 | 3.321 | 3.483 | 4.273 |
-| 180 | 1.282 | 3.733 | 3.827 | 4.096 | 4.723 |
-| 360 | 2.629 | 4.611 | 4.698 | 5.094 | 6.152 |
-| 540 | 4.165 | 5.615 | 5.616 | 6.314 | 7.326 |
-| 720 | 5.690 | 6.546 | 6.287 | 6.929 | 11.878 |
-| 900 | 7.678 | 7.356 | 7.057 | 7.623 | 11.270 |
-| 1080 | 9.238 | 8.406 | 7.866 | 8.436 | 12.278 |
-| 1440 | 12.537 | 9.900 | 9.016 | 9.848 | 14.249 |
-| 1800 | 15.032 | 11.848 | 10.525 | 10.833 | 15.236 |
-| 2160 | 17.958 | 13.773 | 12.148 | 16.112 | 16.978 |
-| 2880 | 29.779 | 16.913 | 14.695 | 19.607 | 19.354 |
-| 4320 | 58.289 | 25.392 | 21.203 | 24.417 | 21.573 |
+| Particles | Serial ms/step | Rayon 2 threads ms/step | Rayon 4 threads ms/step | Rayon 6 threads ms/step | Rayon 8 threads ms/step | Rayon 16 threads ms/step |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 45 | 0.452 | 2.668 | 2.921 | 2.956 | 3.164 | 3.725 |
+| 90 | 0.705 | 2.948 | 3.226 | 3.321 | 3.483 | 4.273 |
+| 180 | 1.282 | 3.507 | 3.733 | 3.827 | 4.096 | 4.723 |
+| 360 | 2.629 | 5.009 | 4.611 | 4.698 | 5.094 | 6.152 |
+| 540 | 4.165 | 6.445 | 5.615 | 5.616 | 6.314 | 7.326 |
+| 720 | 5.690 | 7.790 | 6.546 | 6.287 | 6.929 | 11.878 |
+| 900 | 7.678 | 9.296 | 7.356 | 7.057 | 7.623 | 11.270 |
+| 1080 | 9.238 | 11.002 | 8.406 | 7.866 | 8.436 | 12.278 |
+| 1440 | 12.537 | 13.809 | 9.900 | 9.016 | 9.848 | 14.249 |
+| 1800 | 15.032 | 16.275 | 11.848 | 10.525 | 10.833 | 15.236 |
+| 2160 | 17.958 | 19.036 | 13.773 | 12.148 | 16.112 | 16.978 |
+| 2880 | 29.779 | 25.276 | 16.913 | 14.695 | 19.607 | 19.354 |
+| 4320 | 58.289 | 40.308 | 25.392 | 21.203 | 24.417 | 21.573 |
 
-The approximate crossover was between 720 and 900 particles with 4, 6, or 8 threads, and 1800–2160 particles with 16 threads. Built-in liquid scenes remained faster in serial mode, so parallel execution is opt-in.
+The approximate crossover was between 2160 and 2880 particles with 2 threads, between 720 and 900 with 4, 6, or 8 threads, and 1800–2160 with 16 threads. Built-in liquid scenes remained faster in serial mode, so parallel execution is opt-in.
 
 ## Standard benchmarks
 
@@ -51,6 +51,17 @@ Relative cost (current defaults / stress settings): 6.60×
 Coupled liquid tank: 5 bodies, 260 particles, 120 fixed steps: 251.67 ms total, 2.097 ms/step (1.0 simulated seconds)
 Coupled liquid ground: 1 bodies, 300 particles, 120 fixed steps: 300.93 ms total, 2.508 ms/step (1.0 simulated seconds)
 Coupled liquid stress: 15 bodies, 1395 particles, 120 fixed steps: 1403.76 ms total, 11.698 ms/step (1.0 simulated seconds)
+```
+
+### Rayon, 2 threads
+
+```text
+Stress scene settings: 501 bodies, 600 fixed steps: 64.85 ms total, 0.108 ms/step (5.0 simulated seconds)
+Current app defaults: 501 bodies, 600 fixed steps: 436.51 ms total, 0.728 ms/step (5.0 simulated seconds)
+Relative cost (current defaults / stress settings): 6.73×
+Coupled liquid tank: 5 bodies, 260 particles, 120 fixed steps: 436.10 ms total, 3.634 ms/step (1.0 simulated seconds)
+Coupled liquid ground: 1 bodies, 300 particles, 120 fixed steps: 407.03 ms total, 3.392 ms/step (1.0 simulated seconds)
+Coupled liquid stress: 15 bodies, 1395 particles, 120 fixed steps: 1840.30 ms total, 15.336 ms/step (1.0 simulated seconds)
 ```
 
 ### Rayon, 4 threads
@@ -115,6 +126,24 @@ Liquid scaling: 3 bodies, 1800 particles, 120 fixed steps: 1803.86 ms total, 15.
 Liquid scaling: 3 bodies, 2160 particles, 120 fixed steps: 2154.95 ms total, 17.958 ms/step (1.0 simulated seconds)
 Liquid scaling: 3 bodies, 2880 particles, 120 fixed steps: 3573.47 ms total, 29.779 ms/step (1.0 simulated seconds)
 Liquid scaling: 3 bodies, 4320 particles, 120 fixed steps: 6994.69 ms total, 58.289 ms/step (1.0 simulated seconds)
+```
+
+### Rayon, 2 threads
+
+```text
+Liquid scaling: 3 bodies, 45 particles, 120 fixed steps: 320.15 ms total, 2.668 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 90 particles, 120 fixed steps: 353.71 ms total, 2.948 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 180 particles, 120 fixed steps: 420.79 ms total, 3.507 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 360 particles, 120 fixed steps: 601.05 ms total, 5.009 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 540 particles, 120 fixed steps: 773.35 ms total, 6.445 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 720 particles, 120 fixed steps: 934.77 ms total, 7.790 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 900 particles, 120 fixed steps: 1115.49 ms total, 9.296 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 1080 particles, 120 fixed steps: 1320.21 ms total, 11.002 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 1440 particles, 120 fixed steps: 1657.07 ms total, 13.809 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 1800 particles, 120 fixed steps: 1953.02 ms total, 16.275 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 2160 particles, 120 fixed steps: 2284.31 ms total, 19.036 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 2880 particles, 120 fixed steps: 3033.10 ms total, 25.276 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 4320 particles, 120 fixed steps: 4836.91 ms total, 40.308 ms/step (1.0 simulated seconds)
 ```
 
 ### Rayon, 4 threads
