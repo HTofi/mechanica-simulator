@@ -92,6 +92,12 @@ mod tests {
             normalized_allowed_linear_error: 0.003,
             fluid_particle_radius: 0.12,
             fluid_boundary_force_coefficient: 0.25,
+            fluid_min_pressure_iterations: 2,
+            fluid_max_pressure_iterations: 70,
+            fluid_max_density_error: 0.01,
+            fluid_min_divergence_iterations: 3,
+            fluid_max_divergence_iterations: 60,
+            fluid_max_divergence_error: 0.02,
             ..Scene::default()
         };
         let mut history = History::default();
@@ -131,6 +137,30 @@ mod tests {
             assert_eq!(
                 restored.fluid_boundary_force_coefficient,
                 current.fluid_boundary_force_coefficient
+            );
+            assert_eq!(
+                restored.fluid_min_pressure_iterations,
+                current.fluid_min_pressure_iterations
+            );
+            assert_eq!(
+                restored.fluid_max_pressure_iterations,
+                current.fluid_max_pressure_iterations
+            );
+            assert_eq!(
+                restored.fluid_max_density_error,
+                current.fluid_max_density_error
+            );
+            assert_eq!(
+                restored.fluid_min_divergence_iterations,
+                current.fluid_min_divergence_iterations
+            );
+            assert_eq!(
+                restored.fluid_max_divergence_iterations,
+                current.fluid_max_divergence_iterations
+            );
+            assert_eq!(
+                restored.fluid_max_divergence_error,
+                current.fluid_max_divergence_error
             );
         }
     }

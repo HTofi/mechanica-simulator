@@ -414,6 +414,30 @@ fn default_fluid_boundary_force_coefficient() -> f32 {
     1.0
 }
 
+fn default_fluid_min_pressure_iterations() -> u32 {
+    1
+}
+
+fn default_fluid_max_pressure_iterations() -> u32 {
+    50
+}
+
+fn default_fluid_max_density_error() -> f32 {
+    0.05
+}
+
+fn default_fluid_min_divergence_iterations() -> u32 {
+    1
+}
+
+fn default_fluid_max_divergence_iterations() -> u32 {
+    50
+}
+
+fn default_fluid_max_divergence_error() -> f32 {
+    0.1
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 pub struct FluidParticle {
     pub position: Vec2,
@@ -536,6 +560,18 @@ pub struct Scene {
     pub fluid_particle_radius: f32,
     #[serde(default = "default_fluid_boundary_force_coefficient")]
     pub fluid_boundary_force_coefficient: f32,
+    #[serde(default = "default_fluid_min_pressure_iterations")]
+    pub fluid_min_pressure_iterations: u32,
+    #[serde(default = "default_fluid_max_pressure_iterations")]
+    pub fluid_max_pressure_iterations: u32,
+    #[serde(default = "default_fluid_max_density_error")]
+    pub fluid_max_density_error: f32,
+    #[serde(default = "default_fluid_min_divergence_iterations")]
+    pub fluid_min_divergence_iterations: u32,
+    #[serde(default = "default_fluid_max_divergence_iterations")]
+    pub fluid_max_divergence_iterations: u32,
+    #[serde(default = "default_fluid_max_divergence_error")]
+    pub fluid_max_divergence_error: f32,
     pub bodies: Vec<Body>,
     #[serde(default)]
     pub joints: Vec<Joint>,
@@ -614,6 +650,12 @@ impl Default for Scene {
             normalized_allowed_linear_error: default_normalized_allowed_linear_error(),
             fluid_particle_radius: default_fluid_particle_radius(),
             fluid_boundary_force_coefficient: default_fluid_boundary_force_coefficient(),
+            fluid_min_pressure_iterations: default_fluid_min_pressure_iterations(),
+            fluid_max_pressure_iterations: default_fluid_max_pressure_iterations(),
+            fluid_max_density_error: default_fluid_max_density_error(),
+            fluid_min_divergence_iterations: default_fluid_min_divergence_iterations(),
+            fluid_max_divergence_iterations: default_fluid_max_divergence_iterations(),
+            fluid_max_divergence_error: default_fluid_max_divergence_error(),
             bodies: Vec::new(),
             joints: Vec::new(),
             tracers: Vec::new(),
@@ -635,6 +677,12 @@ impl Scene {
         self.normalized_allowed_linear_error = other.normalized_allowed_linear_error;
         self.fluid_particle_radius = other.fluid_particle_radius;
         self.fluid_boundary_force_coefficient = other.fluid_boundary_force_coefficient;
+        self.fluid_min_pressure_iterations = other.fluid_min_pressure_iterations;
+        self.fluid_max_pressure_iterations = other.fluid_max_pressure_iterations;
+        self.fluid_max_density_error = other.fluid_max_density_error;
+        self.fluid_min_divergence_iterations = other.fluid_min_divergence_iterations;
+        self.fluid_max_divergence_iterations = other.fluid_max_divergence_iterations;
+        self.fluid_max_divergence_error = other.fluid_max_divergence_error;
     }
 
     pub fn body(&self, id: ObjectId) -> Option<&Body> {
@@ -893,6 +941,32 @@ impl Scene {
             || !(0.0..=1.0).contains(&self.fluid_boundary_force_coefficient)
         {
             return Err("Liquid boundary force coefficient must be between 0 and 1".into());
+        }
+        if !(1..=80).contains(&self.fluid_min_pressure_iterations)
+            || !(1..=80).contains(&self.fluid_max_pressure_iterations)
+            || self.fluid_min_pressure_iterations > self.fluid_max_pressure_iterations
+        {
+            return Err(
+                "Liquid pressure iterations must satisfy 1 <= minimum <= maximum <= 80".into(),
+            );
+        }
+        if !(1..=80).contains(&self.fluid_min_divergence_iterations)
+            || !(1..=80).contains(&self.fluid_max_divergence_iterations)
+            || self.fluid_min_divergence_iterations > self.fluid_max_divergence_iterations
+        {
+            return Err(
+                "Liquid divergence iterations must satisfy 1 <= minimum <= maximum <= 80".into(),
+            );
+        }
+        if !self.fluid_max_density_error.is_finite()
+            || !(0.0..=0.5).contains(&self.fluid_max_density_error)
+        {
+            return Err("Liquid maximum density error must be between 0 and 0.5".into());
+        }
+        if !self.fluid_max_divergence_error.is_finite()
+            || !(0.0..=2.0).contains(&self.fluid_max_divergence_error)
+        {
+            return Err("Liquid maximum divergence error must be between 0 and 2".into());
         }
         for (index, body) in self.bodies.iter().enumerate() {
             body.validate()?;
@@ -2101,6 +2175,12 @@ mod tests {
         assert_eq!(legacy.max_ccd_substeps, 1);
         assert_eq!(legacy.normalized_prediction_distance, 0.0);
         assert_eq!(legacy.normalized_allowed_linear_error, 0.0001);
+        assert_eq!(legacy.fluid_min_pressure_iterations, 1);
+        assert_eq!(legacy.fluid_max_pressure_iterations, 50);
+        assert_eq!(legacy.fluid_max_density_error, 0.05);
+        assert_eq!(legacy.fluid_min_divergence_iterations, 1);
+        assert_eq!(legacy.fluid_max_divergence_iterations, 50);
+        assert_eq!(legacy.fluid_max_divergence_error, 0.1);
         assert_eq!(
             legacy.gravitational_constant,
             DEFAULT_GRAVITATIONAL_CONSTANT
@@ -2181,6 +2261,56 @@ mod tests {
             },
             Scene {
                 gravitational_constant: f32::NAN,
+                ..Scene::default()
+            },
+            Scene {
+                fluid_min_pressure_iterations: 0,
+                ..Scene::default()
+            },
+            Scene {
+                fluid_max_pressure_iterations: 81,
+                ..Scene::default()
+            },
+            Scene {
+                fluid_min_pressure_iterations: 20,
+                fluid_max_pressure_iterations: 10,
+                ..Scene::default()
+            },
+            Scene {
+                fluid_min_divergence_iterations: 0,
+                ..Scene::default()
+            },
+            Scene {
+                fluid_max_divergence_iterations: 81,
+                ..Scene::default()
+            },
+            Scene {
+                fluid_min_divergence_iterations: 20,
+                fluid_max_divergence_iterations: 10,
+                ..Scene::default()
+            },
+            Scene {
+                fluid_max_density_error: -0.01,
+                ..Scene::default()
+            },
+            Scene {
+                fluid_max_density_error: 0.51,
+                ..Scene::default()
+            },
+            Scene {
+                fluid_max_density_error: f32::NAN,
+                ..Scene::default()
+            },
+            Scene {
+                fluid_max_divergence_error: -0.01,
+                ..Scene::default()
+            },
+            Scene {
+                fluid_max_divergence_error: 2.01,
+                ..Scene::default()
+            },
+            Scene {
+                fluid_max_divergence_error: f32::INFINITY,
                 ..Scene::default()
             },
         ] {

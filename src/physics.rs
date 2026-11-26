@@ -7,7 +7,7 @@ use salva2d::math::Vector as SalvaVector;
 use salva2d::object::interaction_groups::InteractionGroups as SalvaInteractionGroups;
 use salva2d::object::{Boundary, Fluid, FluidHandle};
 use salva2d::sampling::shape_surface_ray_sample;
-use salva2d::solver::{NonPressureForce, XSPHViscosity};
+use salva2d::solver::{DfsphParameters, NonPressureForce, XSPHViscosity};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -332,6 +332,18 @@ impl Physics {
         self.fluids = FluidsPipeline::new(scene.fluid_particle_radius, 2.0);
         self.fluids.liquid_world.boundary_force_coefficient =
             scene.fluid_boundary_force_coefficient;
+        let solver_configured = self
+            .fluids
+            .liquid_world
+            .set_dfsph_parameters(DfsphParameters {
+                min_pressure_iter: scene.fluid_min_pressure_iterations as usize,
+                max_pressure_iter: scene.fluid_max_pressure_iterations as usize,
+                max_density_error: scene.fluid_max_density_error,
+                min_divergence_iter: scene.fluid_min_divergence_iterations as usize,
+                max_divergence_iter: scene.fluid_max_divergence_iterations as usize,
+                max_divergence_error: scene.fluid_max_divergence_error,
+            });
+        debug_assert!(solver_configured);
         self.attraction = Arc::new(Mutex::new(AttractionParameters::default()));
         self.fluid_handles.clear();
         self.fluid_previous.clear();
@@ -1982,6 +1994,44 @@ mod tests {
         physics.sync_scene(&mut restored, 1.0);
         assert_eq!(restored.fluids, snapshot.fluids);
         assert_eq!(physics.fluids.liquid_world.boundary_force_coefficient, 0.25);
+    }
+
+    #[test]
+    fn liquid_dfsph_settings_are_applied_and_survive_rebuilds() {
+        let mut scene = Scene {
+            fluid_min_pressure_iterations: 2,
+            fluid_max_pressure_iterations: 70,
+            fluid_max_density_error: 0.005,
+            fluid_min_divergence_iterations: 3,
+            fluid_max_divergence_iterations: 60,
+            fluid_max_divergence_error: 0.01,
+            ..Scene::default()
+        };
+        let expected = DfsphParameters {
+            min_pressure_iter: 2,
+            max_pressure_iter: 70,
+            max_density_error: 0.005,
+            min_divergence_iter: 3,
+            max_divergence_iter: 60,
+            max_divergence_error: 0.01,
+        };
+        let mut physics = Physics::new(&scene);
+        assert_eq!(
+            physics.fluids.liquid_world.dfsph_parameters(),
+            Some(expected)
+        );
+
+        scene.fluid_max_pressure_iterations = 75;
+        physics.rebuild(&scene);
+        assert_eq!(
+            physics
+                .fluids
+                .liquid_world
+                .dfsph_parameters()
+                .unwrap()
+                .max_pressure_iter,
+            75
+        );
     }
 
     #[test]

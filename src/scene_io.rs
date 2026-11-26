@@ -24,6 +24,12 @@ pub struct Preferences {
     pub normalized_allowed_linear_error: f32,
     pub fluid_particle_radius: f32,
     pub fluid_boundary_force_coefficient: f32,
+    pub fluid_min_pressure_iterations: u32,
+    pub fluid_max_pressure_iterations: u32,
+    pub fluid_max_density_error: f32,
+    pub fluid_min_divergence_iterations: u32,
+    pub fluid_max_divergence_iterations: u32,
+    pub fluid_max_divergence_error: f32,
     pub liquid_threads: u32,
 }
 
@@ -47,6 +53,12 @@ impl Default for Preferences {
             normalized_allowed_linear_error: 0.0001,
             fluid_particle_radius: 0.08,
             fluid_boundary_force_coefficient: 1.0,
+            fluid_min_pressure_iterations: 1,
+            fluid_max_pressure_iterations: 50,
+            fluid_max_density_error: 0.05,
+            fluid_min_divergence_iterations: 1,
+            fluid_max_divergence_iterations: 50,
+            fluid_max_divergence_error: 0.1,
             liquid_threads: 4,
         }
     }
@@ -136,6 +148,17 @@ fn load_preferences_from(path: &Path) -> Option<Preferences> {
         && (0.02..=0.25).contains(&preferences.fluid_particle_radius)
         && preferences.fluid_boundary_force_coefficient.is_finite()
         && (0.0..=1.0).contains(&preferences.fluid_boundary_force_coefficient)
+        && (1..=80).contains(&preferences.fluid_min_pressure_iterations)
+        && (1..=80).contains(&preferences.fluid_max_pressure_iterations)
+        && preferences.fluid_min_pressure_iterations <= preferences.fluid_max_pressure_iterations
+        && preferences.fluid_max_density_error.is_finite()
+        && (0.0..=0.5).contains(&preferences.fluid_max_density_error)
+        && (1..=80).contains(&preferences.fluid_min_divergence_iterations)
+        && (1..=80).contains(&preferences.fluid_max_divergence_iterations)
+        && preferences.fluid_min_divergence_iterations
+            <= preferences.fluid_max_divergence_iterations
+        && preferences.fluid_max_divergence_error.is_finite()
+        && (0.0..=2.0).contains(&preferences.fluid_max_divergence_error)
         && (1..=64).contains(&preferences.liquid_threads))
     .then_some(preferences)
 }
@@ -215,6 +238,12 @@ mod tests {
             max_ccd_substeps: 6,
             normalized_prediction_distance: 0.04,
             normalized_allowed_linear_error: 0.0001,
+            fluid_min_pressure_iterations: 2,
+            fluid_max_pressure_iterations: 70,
+            fluid_max_density_error: 0.01,
+            fluid_min_divergence_iterations: 3,
+            fluid_max_divergence_iterations: 60,
+            fluid_max_divergence_error: 0.02,
             ..Scene::default()
         };
         scene.bodies.push(Body::new(
@@ -313,6 +342,12 @@ mod tests {
             normalized_allowed_linear_error: 0.01,
             fluid_particle_radius: 0.12,
             fluid_boundary_force_coefficient: 0.25,
+            fluid_min_pressure_iterations: 2,
+            fluid_max_pressure_iterations: 70,
+            fluid_max_density_error: 0.01,
+            fluid_min_divergence_iterations: 3,
+            fluid_max_divergence_iterations: 60,
+            fluid_max_divergence_error: 0.02,
             liquid_threads: 6,
         };
         save_preferences_to(&path, &preferences).unwrap();
@@ -338,9 +373,42 @@ mod tests {
                 normalized_allowed_linear_error: 0.0001,
                 fluid_particle_radius: 0.08,
                 fluid_boundary_force_coefficient: 1.0,
+                fluid_min_pressure_iterations: 1,
+                fluid_max_pressure_iterations: 50,
+                fluid_max_density_error: 0.05,
+                fluid_min_divergence_iterations: 1,
+                fluid_max_divergence_iterations: 50,
+                fluid_max_divergence_error: 0.1,
                 liquid_threads: 4,
             })
         );
+        for invalid in [
+            Preferences {
+                fluid_min_pressure_iterations: 0,
+                ..Preferences::default()
+            },
+            Preferences {
+                fluid_min_pressure_iterations: 20,
+                fluid_max_pressure_iterations: 10,
+                ..Preferences::default()
+            },
+            Preferences {
+                fluid_max_density_error: 0.51,
+                ..Preferences::default()
+            },
+            Preferences {
+                fluid_min_divergence_iterations: 20,
+                fluid_max_divergence_iterations: 10,
+                ..Preferences::default()
+            },
+            Preferences {
+                fluid_max_divergence_error: 2.01,
+                ..Preferences::default()
+            },
+        ] {
+            save_preferences_to(&path, &invalid).unwrap();
+            assert_eq!(load_preferences_from(&path), None);
+        }
         fs::remove_file(path).unwrap();
     }
 }

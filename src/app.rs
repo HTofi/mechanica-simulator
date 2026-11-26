@@ -73,6 +73,12 @@ pub struct SandboxApp {
     preferred_allowed_linear_error: f32,
     preferred_fluid_particle_radius: f32,
     preferred_fluid_boundary_force_coefficient: f32,
+    preferred_fluid_min_pressure_iterations: u32,
+    preferred_fluid_max_pressure_iterations: u32,
+    preferred_fluid_max_density_error: f32,
+    preferred_fluid_min_divergence_iterations: u32,
+    preferred_fluid_max_divergence_iterations: u32,
+    preferred_fluid_max_divergence_error: f32,
     liquid_threads: u32,
     camera: Camera,
     tool: Tool,
@@ -127,6 +133,12 @@ impl SandboxApp {
             scene.normalized_allowed_linear_error = preferences.normalized_allowed_linear_error;
             scene.fluid_particle_radius = preferences.fluid_particle_radius;
             scene.fluid_boundary_force_coefficient = preferences.fluid_boundary_force_coefficient;
+            scene.fluid_min_pressure_iterations = preferences.fluid_min_pressure_iterations;
+            scene.fluid_max_pressure_iterations = preferences.fluid_max_pressure_iterations;
+            scene.fluid_max_density_error = preferences.fluid_max_density_error;
+            scene.fluid_min_divergence_iterations = preferences.fluid_min_divergence_iterations;
+            scene.fluid_max_divergence_iterations = preferences.fluid_max_divergence_iterations;
+            scene.fluid_max_divergence_error = preferences.fluid_max_divergence_error;
         }
         let mut physics = Physics::new(&scene);
         physics.set_liquid_threads(preferences.liquid_threads);
@@ -152,6 +164,12 @@ impl SandboxApp {
             preferred_fluid_particle_radius: preferences.fluid_particle_radius,
             preferred_fluid_boundary_force_coefficient: preferences
                 .fluid_boundary_force_coefficient,
+            preferred_fluid_min_pressure_iterations: preferences.fluid_min_pressure_iterations,
+            preferred_fluid_max_pressure_iterations: preferences.fluid_max_pressure_iterations,
+            preferred_fluid_max_density_error: preferences.fluid_max_density_error,
+            preferred_fluid_min_divergence_iterations: preferences.fluid_min_divergence_iterations,
+            preferred_fluid_max_divergence_iterations: preferences.fluid_max_divergence_iterations,
+            preferred_fluid_max_divergence_error: preferences.fluid_max_divergence_error,
             liquid_threads: preferences.liquid_threads,
             camera,
             tool: Tool::Select,
@@ -247,6 +265,12 @@ impl SandboxApp {
             normalized_allowed_linear_error: self.preferred_allowed_linear_error,
             fluid_particle_radius: self.preferred_fluid_particle_radius,
             fluid_boundary_force_coefficient: self.preferred_fluid_boundary_force_coefficient,
+            fluid_min_pressure_iterations: self.preferred_fluid_min_pressure_iterations,
+            fluid_max_pressure_iterations: self.preferred_fluid_max_pressure_iterations,
+            fluid_max_density_error: self.preferred_fluid_max_density_error,
+            fluid_min_divergence_iterations: self.preferred_fluid_min_divergence_iterations,
+            fluid_max_divergence_iterations: self.preferred_fluid_max_divergence_iterations,
+            fluid_max_divergence_error: self.preferred_fluid_max_divergence_error,
             liquid_threads: self.liquid_threads,
         };
         if let Err(error) = scene_io::save_preferences(&preferences) {
@@ -297,6 +321,14 @@ impl SandboxApp {
                 scene.fluid_particle_radius = self.preferred_fluid_particle_radius;
                 scene.fluid_boundary_force_coefficient =
                     self.preferred_fluid_boundary_force_coefficient;
+                scene.fluid_min_pressure_iterations = self.preferred_fluid_min_pressure_iterations;
+                scene.fluid_max_pressure_iterations = self.preferred_fluid_max_pressure_iterations;
+                scene.fluid_max_density_error = self.preferred_fluid_max_density_error;
+                scene.fluid_min_divergence_iterations =
+                    self.preferred_fluid_min_divergence_iterations;
+                scene.fluid_max_divergence_iterations =
+                    self.preferred_fluid_max_divergence_iterations;
+                scene.fluid_max_divergence_error = self.preferred_fluid_max_divergence_error;
                 self.set_scene(scene);
             }
             PendingAction::Open => self.open_dialog(),
@@ -1792,6 +1824,7 @@ impl SandboxApp {
                 egui::vec2(340.0, 600.0),
             ))
             .show(context, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.checkbox(&mut self.show_inspector, "Show inspector");
                 ui.horizontal(|ui| {
                     ui.label("Font size");
@@ -1895,6 +1928,8 @@ impl SandboxApp {
                         )
                         .changed();
                 });
+                ui.separator();
+                ui.label("Liquid (Salva)");
                 ui.horizontal(|ui| {
                     ui.label("Liquid worker threads");
                     let max_threads = std::thread::available_parallelism()
@@ -1927,6 +1962,83 @@ impl SandboxApp {
                         )
                         .changed();
                 });
+                ui.label("DFSPH pressure solver");
+                ui.horizontal(|ui| {
+                    ui.label("Min pressure iterations");
+                    scene_changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut self.scene.fluid_min_pressure_iterations)
+                                .range(1..=self.scene.fluid_max_pressure_iterations),
+                        )
+                        .on_hover_text(
+                            "Minimum density-pressure passes per liquid step; increase this if liquid surfaces oscillate",
+                        )
+                        .changed();
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Max pressure iterations");
+                    scene_changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut self.scene.fluid_max_pressure_iterations)
+                                .range(self.scene.fluid_min_pressure_iterations..=80),
+                        )
+                        .on_hover_text(
+                            "Maximum density-pressure passes; higher limits improve convergence at extra CPU cost",
+                        )
+                        .changed();
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Max density error");
+                    scene_changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut self.scene.fluid_max_density_error)
+                                .range(0.0..=0.5)
+                                .speed(0.001)
+                                .max_decimals(4),
+                        )
+                        .on_hover_text(
+                            "Average relative density-error tolerance; 0.05 means 5%. Smaller values are more accurate",
+                        )
+                        .changed();
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Min divergence iterations");
+                    scene_changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut self.scene.fluid_min_divergence_iterations)
+                                .range(1..=self.scene.fluid_max_divergence_iterations),
+                        )
+                        .on_hover_text(
+                            "Minimum divergence-free passes per liquid step; increase this to reduce coherent oscillations",
+                        )
+                        .changed();
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Max divergence iterations");
+                    scene_changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut self.scene.fluid_max_divergence_iterations)
+                                .range(self.scene.fluid_min_divergence_iterations..=80),
+                        )
+                        .on_hover_text(
+                            "Maximum divergence-free passes; higher limits improve convergence at extra CPU cost",
+                        )
+                        .changed();
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Max divergence error");
+                    scene_changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut self.scene.fluid_max_divergence_error)
+                                .range(0.0..=2.0)
+                                .speed(0.001)
+                                .max_decimals(4),
+                        )
+                        .on_hover_text(
+                            "Average divergence-error tolerance as a percentage; smaller values are more accurate",
+                        )
+                        .changed();
+                });
                 if ui.button("Reset physics defaults").clicked() {
                     self.scene.solver_iterations = 8;
                     self.scene.substeps = 8;
@@ -1938,6 +2050,12 @@ impl SandboxApp {
                     self.scene.normalized_allowed_linear_error = 0.0001;
                     self.scene.fluid_particle_radius = 0.08;
                     self.scene.fluid_boundary_force_coefficient = 1.0;
+                    self.scene.fluid_min_pressure_iterations = 1;
+                    self.scene.fluid_max_pressure_iterations = 50;
+                    self.scene.fluid_max_density_error = 0.05;
+                    self.scene.fluid_min_divergence_iterations = 1;
+                    self.scene.fluid_max_divergence_iterations = 50;
+                    self.scene.fluid_max_divergence_error = 0.1;
                     self.liquid_threads = 4;
                     self.physics.set_liquid_threads(self.liquid_threads);
                     scene_changed = true;
@@ -1980,9 +2098,21 @@ impl SandboxApp {
                     self.preferred_fluid_particle_radius = self.scene.fluid_particle_radius;
                     self.preferred_fluid_boundary_force_coefficient =
                         self.scene.fluid_boundary_force_coefficient;
+                    self.preferred_fluid_min_pressure_iterations =
+                        self.scene.fluid_min_pressure_iterations;
+                    self.preferred_fluid_max_pressure_iterations =
+                        self.scene.fluid_max_pressure_iterations;
+                    self.preferred_fluid_max_density_error = self.scene.fluid_max_density_error;
+                    self.preferred_fluid_min_divergence_iterations =
+                        self.scene.fluid_min_divergence_iterations;
+                    self.preferred_fluid_max_divergence_iterations =
+                        self.scene.fluid_max_divergence_iterations;
+                    self.preferred_fluid_max_divergence_error =
+                        self.scene.fluid_max_divergence_error;
                     self.save_preferences();
                     self.rebuild_after_edit();
                 }
+                });
             });
         self.show_settings = open;
     }
@@ -2313,6 +2443,12 @@ mod tests {
             preferred_allowed_linear_error: defaults.normalized_allowed_linear_error,
             preferred_fluid_particle_radius: defaults.fluid_particle_radius,
             preferred_fluid_boundary_force_coefficient: defaults.fluid_boundary_force_coefficient,
+            preferred_fluid_min_pressure_iterations: defaults.fluid_min_pressure_iterations,
+            preferred_fluid_max_pressure_iterations: defaults.fluid_max_pressure_iterations,
+            preferred_fluid_max_density_error: defaults.fluid_max_density_error,
+            preferred_fluid_min_divergence_iterations: defaults.fluid_min_divergence_iterations,
+            preferred_fluid_max_divergence_iterations: defaults.fluid_max_divergence_iterations,
+            preferred_fluid_max_divergence_error: defaults.fluid_max_divergence_error,
             liquid_threads: 4,
             camera: Camera::from(crate::model::CameraState {
                 center: Vec2::ZERO,
@@ -2596,11 +2732,23 @@ mod tests {
         let mut app = test_app(Vec::new());
         app.preferred_fluid_particle_radius = 0.12;
         app.preferred_fluid_boundary_force_coefficient = 0.25;
+        app.preferred_fluid_min_pressure_iterations = 2;
+        app.preferred_fluid_max_pressure_iterations = 70;
+        app.preferred_fluid_max_density_error = 0.01;
+        app.preferred_fluid_min_divergence_iterations = 3;
+        app.preferred_fluid_max_divergence_iterations = 60;
+        app.preferred_fluid_max_divergence_error = 0.02;
 
         app.perform_action(PendingAction::New);
 
         assert_eq!(app.scene.fluid_particle_radius, 0.12);
         assert_eq!(app.scene.fluid_boundary_force_coefficient, 0.25);
+        assert_eq!(app.scene.fluid_min_pressure_iterations, 2);
+        assert_eq!(app.scene.fluid_max_pressure_iterations, 70);
+        assert_eq!(app.scene.fluid_max_density_error, 0.01);
+        assert_eq!(app.scene.fluid_min_divergence_iterations, 3);
+        assert_eq!(app.scene.fluid_max_divergence_iterations, 60);
+        assert_eq!(app.scene.fluid_max_divergence_error, 0.02);
     }
 
     #[test]
