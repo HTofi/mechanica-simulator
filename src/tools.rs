@@ -33,7 +33,7 @@ impl Tool {
             Self::Select => "Select / Drag",
             Self::Resize => "Resize",
             Self::Box => "Box",
-            Self::Circle => "Circle",
+            Self::Circle => "Disk",
             Self::Fluid => "Liquid",
             Self::Polygon => "Polygon",
             Self::Axle => "Axle",
@@ -78,7 +78,7 @@ impl Tool {
             Self::Select => "V",
             Self::Resize => "R",
             Self::Box => "B",
-            Self::Circle => "C",
+            Self::Circle => "D",
             Self::Fluid => "L",
             Self::Polygon => "P",
             Self::Axle => "A",
@@ -264,6 +264,12 @@ mod tests {
     #[test]
     fn liquid_tool_uses_l_shortcut() {
         assert_eq!(Tool::Fluid.shortcut(), "L");
+    }
+
+    #[test]
+    fn disk_tool_uses_d_shortcut_and_label() {
+        assert_eq!(Tool::Circle.label(), "Disk");
+        assert_eq!(Tool::Circle.shortcut(), "D");
     }
 
     #[test]

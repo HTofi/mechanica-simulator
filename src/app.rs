@@ -860,7 +860,7 @@ impl SandboxApp {
                 input.key_pressed(Key::Delete),
                 input.key_pressed(Key::V),
                 input.key_pressed(Key::B),
-                input.key_pressed(Key::C),
+                input.key_pressed(Key::D),
                 input.key_pressed(Key::P),
                 input.key_pressed(Key::G),
                 input.key_pressed(Key::A),
@@ -1995,7 +1995,7 @@ impl SandboxApp {
             .default_width(470.0)
             .show(context, |ui| {
                 ui.heading("Make your first experiment");
-                ui.label("1. Choose Box, Circle, or Polygon and draw on the canvas.");
+                ui.label("1. Choose Box, Disk, or Polygon and draw on the canvas.");
                 ui.label("2. Press Play or Space. Drag a moving body to apply a spring-like force.");
                 ui.label("3. Pause to edit the current setup; Play resumes from your changes.");
                 ui.label("4. Undo and redo move through edits and paused simulation states.");
@@ -2006,8 +2006,8 @@ impl SandboxApp {
                 egui::Grid::new("shortcuts").num_columns(2).show(ui, |ui| {
                     for (key, action) in [
                         (
-                            "V / R / B / C / P / A / S / G / T / L",
-                            "Select / Resize / Box / Circle / Polygon / Axle / Spring / Glue / Tracer / Liquid",
+                            "V / R / B / D / P / A / S / G / T / L",
+                            "Select / Resize / Box / Disk / Polygon / Axle / Spring / Glue / Tracer / Liquid",
                         ),
                         ("Space", "Play or pause"),
                         ("Ctrl+click", "Add or remove an object from the selection"),

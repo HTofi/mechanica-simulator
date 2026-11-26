@@ -102,7 +102,7 @@ pub enum Shape {
 impl Shape {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Circle { .. } => "Circle",
+            Self::Circle { .. } => "Disk",
             Self::Box { .. } => "Box",
             Self::Polygon { .. } => "Polygon",
         }
@@ -169,7 +169,7 @@ impl Shape {
     pub fn validate(&self) -> Result<(), String> {
         match self {
             Self::Circle { radius } if radius.is_finite() && *radius >= 0.005 => Ok(()),
-            Self::Circle { .. } => Err("Circle radius must be at least 0.005 m".into()),
+            Self::Circle { .. } => Err("Disk radius must be at least 0.005 m".into()),
             Self::Box { half_extents }
                 if half_extents.is_finite()
                     && half_extents.x >= 0.005
