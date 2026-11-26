@@ -4,43 +4,54 @@ Measurements were taken on an AMD Ryzen 7 5700U with 8 physical cores and 16 log
 
 Commands:
 
+Current adaptive and serial comparison:
+
 ```sh
 cargo build --release
 ./target/release/physics-sandbox --benchmark
 ./target/release/physics-sandbox --benchmark-liquid-scaling
 
-cargo build --release --features parallel-liquid
+cargo build --release --no-default-features
 ./target/release/physics-sandbox --benchmark
 ./target/release/physics-sandbox --benchmark-liquid-scaling
-for threads in 2 4 6 8; do
-    RAYON_NUM_THREADS=$threads ./target/release/physics-sandbox --benchmark
-    RAYON_NUM_THREADS=$threads ./target/release/physics-sandbox --benchmark-liquid-scaling
-done
 ```
 
-The default build is serial. The `parallel-liquid` feature enables Salva's Rayon support without enabling Rapier parallelism. An unset `RAYON_NUM_THREADS` uses the default 16-thread pool.
+The default `parallel-liquid` feature enables Salva's Rayon support without enabling Rapier parallelism. Current adaptive execution uses one worker below 900 particles and the Settings-owned worker count (default 4) at or above 900. The persisted setting includes a physical-core hint. `--no-default-features` provides fully serial execution.
+
+The fixed-pool results below were recorded before adaptive switching was introduced. `RAYON_NUM_THREADS` controlled the historical fixed pools; the current worker count is controlled through Settings.
 
 ## Scaling summary
 
-| Particles | Serial ms/step | Rayon 2 threads ms/step | Rayon 4 threads ms/step | Rayon 6 threads ms/step | Rayon 8 threads ms/step | Rayon 16 threads ms/step |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 45 | 0.452 | 2.668 | 2.921 | 2.956 | 3.164 | 3.725 |
-| 90 | 0.705 | 2.948 | 3.226 | 3.321 | 3.483 | 4.273 |
-| 180 | 1.282 | 3.507 | 3.733 | 3.827 | 4.096 | 4.723 |
-| 360 | 2.629 | 5.009 | 4.611 | 4.698 | 5.094 | 6.152 |
-| 540 | 4.165 | 6.445 | 5.615 | 5.616 | 6.314 | 7.326 |
-| 720 | 5.690 | 7.790 | 6.546 | 6.287 | 6.929 | 11.878 |
-| 900 | 7.678 | 9.296 | 7.356 | 7.057 | 7.623 | 11.270 |
-| 1080 | 9.238 | 11.002 | 8.406 | 7.866 | 8.436 | 12.278 |
-| 1440 | 12.537 | 13.809 | 9.900 | 9.016 | 9.848 | 14.249 |
-| 1800 | 15.032 | 16.275 | 11.848 | 10.525 | 10.833 | 15.236 |
-| 2160 | 17.958 | 19.036 | 13.773 | 12.148 | 16.112 | 16.978 |
-| 2880 | 29.779 | 25.276 | 16.913 | 14.695 | 19.607 | 19.354 |
-| 4320 | 58.289 | 40.308 | 25.392 | 21.203 | 24.417 | 21.573 |
+| Particles | Adaptive 4 workers ms/step | Serial ms/step | Rayon 2 threads ms/step | Rayon 4 threads ms/step | Rayon 6 threads ms/step | Rayon 8 threads ms/step | Rayon 16 threads ms/step |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 45 | 0.620 | 0.452 | 2.668 | 2.921 | 2.956 | 3.164 | 3.725 |
+| 90 | 0.832 | 0.705 | 2.948 | 3.226 | 3.321 | 3.483 | 4.273 |
+| 180 | 1.441 | 1.282 | 3.507 | 3.733 | 3.827 | 4.096 | 4.723 |
+| 360 | 2.872 | 2.629 | 5.009 | 4.611 | 4.698 | 5.094 | 6.152 |
+| 540 | 5.270 | 4.165 | 6.445 | 5.615 | 5.616 | 6.314 | 7.326 |
+| 720 | 6.761 | 5.690 | 7.790 | 6.546 | 6.287 | 6.929 | 11.878 |
+| 900 | 6.332 | 7.678 | 9.296 | 7.356 | 7.057 | 7.623 | 11.270 |
+| 1080 | 8.107 | 9.238 | 11.002 | 8.406 | 7.866 | 8.436 | 12.278 |
+| 1440 | 10.091 | 12.537 | 13.809 | 9.900 | 9.016 | 9.848 | 14.249 |
+| 1800 | 11.738 | 15.032 | 16.275 | 11.848 | 10.525 | 10.833 | 15.236 |
+| 2160 | 13.393 | 17.958 | 19.036 | 13.773 | 12.148 | 16.112 | 16.978 |
+| 2880 | 17.016 | 29.779 | 25.276 | 16.913 | 14.695 | 19.607 | 19.354 |
+| 4320 | 25.971 | 58.289 | 40.308 | 25.392 | 21.203 | 24.417 | 21.573 |
 
-The approximate crossover was between 2160 and 2880 particles with 2 threads, between 720 and 900 with 4, 6, or 8 threads, and 1800–2160 with 16 threads. Built-in liquid scenes remained faster in serial mode, so parallel execution is opt-in.
+Historical fixed-pool crossover was between 2160 and 2880 particles with 2 threads, between 720 and 900 with 4, 6, or 8 threads, and 1800–2160 with 16 threads. Current adaptive execution switches at 900. Small adaptive scenes retain one-worker dispatch overhead, while large adaptive scenes perform similarly to the fixed four-worker pool.
 
 ## Standard benchmarks
+
+### Adaptive, 4 workers
+
+```text
+Stress scene settings: 501 bodies, 600 fixed steps: 66.43 ms total, 0.111 ms/step (5.0 simulated seconds)
+Current app defaults: 501 bodies, 600 fixed steps: 445.46 ms total, 0.742 ms/step (5.0 simulated seconds)
+Relative cost (current defaults / stress settings): 6.71×
+Coupled liquid tank: 5 bodies, 260 particles, 120 fixed steps: 287.20 ms total, 2.393 ms/step (1.0 simulated seconds)
+Coupled liquid ground: 1 bodies, 300 particles, 120 fixed steps: 341.24 ms total, 2.844 ms/step (1.0 simulated seconds)
+Coupled liquid stress: 15 bodies, 1395 particles, 120 fixed steps: 1119.18 ms total, 9.326 ms/step (1.0 simulated seconds)
+```
 
 ### Serial
 
@@ -109,6 +120,24 @@ Coupled liquid stress: 15 bodies, 1395 particles, 120 fixed steps: 2531.34 ms to
 ```
 
 ## Full scaling output
+
+### Adaptive, 4 workers
+
+```text
+Liquid scaling: 3 bodies, 45 particles, 120 fixed steps: 74.43 ms total, 0.620 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 90 particles, 120 fixed steps: 99.83 ms total, 0.832 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 180 particles, 120 fixed steps: 172.98 ms total, 1.441 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 360 particles, 120 fixed steps: 344.61 ms total, 2.872 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 540 particles, 120 fixed steps: 632.37 ms total, 5.270 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 720 particles, 120 fixed steps: 811.35 ms total, 6.761 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 900 particles, 120 fixed steps: 759.83 ms total, 6.332 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 1080 particles, 120 fixed steps: 972.88 ms total, 8.107 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 1440 particles, 120 fixed steps: 1210.95 ms total, 10.091 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 1800 particles, 120 fixed steps: 1408.61 ms total, 11.738 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 2160 particles, 120 fixed steps: 1607.16 ms total, 13.393 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 2880 particles, 120 fixed steps: 2041.92 ms total, 17.016 ms/step (1.0 simulated seconds)
+Liquid scaling: 3 bodies, 4320 particles, 120 fixed steps: 3116.50 ms total, 25.971 ms/step (1.0 simulated seconds)
+```
 
 ### Serial
 

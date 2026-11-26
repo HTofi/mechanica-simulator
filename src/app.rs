@@ -73,6 +73,7 @@ pub struct SandboxApp {
     preferred_allowed_linear_error: f32,
     preferred_fluid_particle_radius: f32,
     preferred_fluid_boundary_force_coefficient: f32,
+    liquid_threads: u32,
     camera: Camera,
     tool: Tool,
     tool_state: ToolState,
@@ -127,7 +128,8 @@ impl SandboxApp {
             scene.fluid_particle_radius = preferences.fluid_particle_radius;
             scene.fluid_boundary_force_coefficient = preferences.fluid_boundary_force_coefficient;
         }
-        let physics = Physics::new(&scene);
+        let mut physics = Physics::new(&scene);
+        physics.set_liquid_threads(preferences.liquid_threads);
         let camera = scene.camera.map(Camera::from).unwrap_or_default();
         let mut traces = HashMap::new();
         traces::reset_traces(&mut traces, &scene, &physics, 0.0);
@@ -150,6 +152,7 @@ impl SandboxApp {
             preferred_fluid_particle_radius: preferences.fluid_particle_radius,
             preferred_fluid_boundary_force_coefficient: preferences
                 .fluid_boundary_force_coefficient,
+            liquid_threads: preferences.liquid_threads,
             camera,
             tool: Tool::Select,
             tool_state: ToolState::default(),
@@ -244,6 +247,7 @@ impl SandboxApp {
             normalized_allowed_linear_error: self.preferred_allowed_linear_error,
             fluid_particle_radius: self.preferred_fluid_particle_radius,
             fluid_boundary_force_coefficient: self.preferred_fluid_boundary_force_coefficient,
+            liquid_threads: self.liquid_threads,
         };
         if let Err(error) = scene_io::save_preferences(&preferences) {
             self.status = error;
@@ -1892,6 +1896,24 @@ impl SandboxApp {
                         .changed();
                 });
                 ui.horizontal(|ui| {
+                    ui.label("Liquid worker threads");
+                    let max_threads = std::thread::available_parallelism()
+                        .map_or(64, |count| count.get().min(64) as u32);
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut self.liquid_threads)
+                                .range(1..=max_threads),
+                        )
+                        .on_hover_text(
+                            "Threads used for liquid regions with at least 900 particles. Prefer no more than your physical CPU core count; more threads can be slower.",
+                        )
+                        .changed()
+                    {
+                        self.physics.set_liquid_threads(self.liquid_threads);
+                        self.save_preferences();
+                    }
+                });
+                ui.horizontal(|ui| {
                     ui.label("Boundary force coefficient");
                     scene_changed |= ui
                         .add(
@@ -1916,6 +1938,8 @@ impl SandboxApp {
                     self.scene.normalized_allowed_linear_error = 0.0001;
                     self.scene.fluid_particle_radius = 0.08;
                     self.scene.fluid_boundary_force_coefficient = 1.0;
+                    self.liquid_threads = 4;
+                    self.physics.set_liquid_threads(self.liquid_threads);
                     scene_changed = true;
                 }
                 ui.separator();
@@ -2289,6 +2313,7 @@ mod tests {
             preferred_allowed_linear_error: defaults.normalized_allowed_linear_error,
             preferred_fluid_particle_radius: defaults.fluid_particle_radius,
             preferred_fluid_boundary_force_coefficient: defaults.fluid_boundary_force_coefficient,
+            liquid_threads: 4,
             camera: Camera::from(crate::model::CameraState {
                 center: Vec2::ZERO,
                 pixels_per_meter: 50.0,

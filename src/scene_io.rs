@@ -24,6 +24,7 @@ pub struct Preferences {
     pub normalized_allowed_linear_error: f32,
     pub fluid_particle_radius: f32,
     pub fluid_boundary_force_coefficient: f32,
+    pub liquid_threads: u32,
 }
 
 impl Default for Preferences {
@@ -46,6 +47,7 @@ impl Default for Preferences {
             normalized_allowed_linear_error: 0.0001,
             fluid_particle_radius: 0.08,
             fluid_boundary_force_coefficient: 1.0,
+            liquid_threads: 4,
         }
     }
 }
@@ -133,7 +135,8 @@ fn load_preferences_from(path: &Path) -> Option<Preferences> {
         && preferences.fluid_particle_radius.is_finite()
         && (0.02..=0.25).contains(&preferences.fluid_particle_radius)
         && preferences.fluid_boundary_force_coefficient.is_finite()
-        && (0.0..=1.0).contains(&preferences.fluid_boundary_force_coefficient))
+        && (0.0..=1.0).contains(&preferences.fluid_boundary_force_coefficient)
+        && (1..=64).contains(&preferences.liquid_threads))
     .then_some(preferences)
 }
 
@@ -310,6 +313,7 @@ mod tests {
             normalized_allowed_linear_error: 0.01,
             fluid_particle_radius: 0.12,
             fluid_boundary_force_coefficient: 0.25,
+            liquid_threads: 6,
         };
         save_preferences_to(&path, &preferences).unwrap();
         assert_eq!(load_preferences_from(&path), Some(preferences));
@@ -334,6 +338,7 @@ mod tests {
                 normalized_allowed_linear_error: 0.0001,
                 fluid_particle_radius: 0.08,
                 fluid_boundary_force_coefficient: 1.0,
+                liquid_threads: 4,
             })
         );
         fs::remove_file(path).unwrap();

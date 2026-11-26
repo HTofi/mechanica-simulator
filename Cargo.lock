@@ -2668,6 +2668,7 @@ dependencies = [
  "eframe",
  "fastrand",
  "rapier2d",
+ "rayon",
  "rfd",
  "salva2d",
  "serde",

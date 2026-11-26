@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 pub const FIXED_DT: f32 = 1.0 / 120.0;
 const MAX_STEPS_PER_FRAME: usize = 16;
 const MIN_ATTRACTION_DISTANCE: f32 = 0.05;
+const PARALLEL_LIQUID_THRESHOLD: usize = 900;
 
 #[derive(Clone, Copy, Debug)]
 pub struct MouseDrag {
@@ -158,6 +159,51 @@ impl NonPressureForce for AttractionForce {
     }
 }
 
+struct LiquidExecution {
+    threads: u32,
+    serial: rayon::ThreadPool,
+    parallel: rayon::ThreadPool,
+}
+
+impl LiquidExecution {
+    fn new(threads: u32) -> Self {
+        let threads = threads.clamp(1, 64);
+        let serial = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("Could not create the serial liquid worker");
+        let parallel = Self::build_pool(threads);
+        Self {
+            threads,
+            serial,
+            parallel,
+        }
+    }
+
+    fn build_pool(threads: u32) -> rayon::ThreadPool {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads as usize)
+            .build()
+            .expect("Could not create liquid worker threads")
+    }
+
+    fn set_threads(&mut self, threads: u32) {
+        let threads = threads.clamp(1, 64);
+        if self.threads != threads {
+            self.parallel = Self::build_pool(threads);
+            self.threads = threads;
+        }
+    }
+
+    fn pool_for(&self, particles: usize) -> &rayon::ThreadPool {
+        if particles < PARALLEL_LIQUID_THRESHOLD {
+            &self.serial
+        } else {
+            &self.parallel
+        }
+    }
+}
+
 pub struct Physics {
     pub world: PhysicsWorld,
     handles: HashMap<ObjectId, RigidBodyHandle>,
@@ -168,6 +214,7 @@ pub struct Physics {
     current: HashMap<ObjectId, Pose>,
     fluids: FluidsPipeline,
     attraction: Arc<Mutex<AttractionParameters>>,
+    liquid_execution: LiquidExecution,
     fluid_handles: HashMap<ObjectId, FluidHandle>,
     fluid_previous: HashMap<ObjectId, Vec<Vec2>>,
     fluid_current: HashMap<ObjectId, Vec<Vec2>>,
@@ -192,6 +239,7 @@ impl Physics {
             current: HashMap::new(),
             fluids: FluidsPipeline::new(scene.fluid_particle_radius, 2.0),
             attraction: Arc::new(Mutex::new(AttractionParameters::default())),
+            liquid_execution: LiquidExecution::new(4),
             fluid_handles: HashMap::new(),
             fluid_previous: HashMap::new(),
             fluid_current: HashMap::new(),
@@ -501,12 +549,20 @@ impl Physics {
             self.world.step();
             if !self.fluid_handles.is_empty() {
                 self.update_fluid_attraction(scene);
-                self.fluids.step(
-                    &self.world.gravity,
-                    self.world.integration_parameters.dt,
-                    &self.world.colliders,
-                    &mut self.world.bodies,
-                );
+                let particles = scene
+                    .fluids
+                    .iter()
+                    .map(|fluid| fluid.particles.len())
+                    .sum::<usize>();
+                let pool = self.liquid_execution.pool_for(particles);
+                pool.install(|| {
+                    self.fluids.step(
+                        &self.world.gravity,
+                        self.world.integration_parameters.dt,
+                        &self.world.colliders,
+                        &mut self.world.bodies,
+                    );
+                });
                 self.apply_fluid_attraction_reactions();
                 self.collide_fluids_with_large_static(scene.fluid_particle_radius);
             }
@@ -681,6 +737,10 @@ impl Physics {
             }
         }
         self.sync_fluids(scene, interpolation);
+    }
+
+    pub fn set_liquid_threads(&mut self, threads: u32) {
+        self.liquid_execution.set_threads(threads);
     }
 
     pub fn rigid_body(&self, id: ObjectId) -> Option<&RigidBody> {
@@ -2019,6 +2079,16 @@ mod tests {
                 body.angular_velocity
             );
         }
+    }
+
+    #[test]
+    fn liquid_worker_pool_switches_at_900_particles() {
+        let mut execution = LiquidExecution::new(4);
+        assert_eq!(execution.pool_for(899).current_num_threads(), 1);
+        assert_eq!(execution.pool_for(900).current_num_threads(), 4);
+        execution.set_threads(6);
+        assert_eq!(execution.pool_for(899).current_num_threads(), 1);
+        assert_eq!(execution.pool_for(900).current_num_threads(), 6);
     }
 
     #[test]
