@@ -224,60 +224,6 @@ where
         max_error
     }
 
-    // NOTE: this actually computes alpha_i / density_i
-    fn compute_alphas(
-        &mut self,
-        fluid_fluid_contacts: &[ParticlesContacts],
-        fluid_boundary_contacts: &[ParticlesContacts],
-        fluids: &[Fluid],
-        boundaries: &[Boundary],
-    ) {
-        for fluid_id in 0..fluids.len() {
-            let fluid_fluid_contacts = &fluid_fluid_contacts[fluid_id];
-            let fluid_boundary_contacts = &fluid_boundary_contacts[fluid_id];
-            let alphas_i = &mut self.alphas[fluid_id];
-            let fluid_i = &fluids[fluid_id];
-
-            par_iter_mut!(alphas_i)
-                .enumerate()
-                .for_each(|(i, alpha_i)| {
-                    let mut grad_sum = Vector::zeros();
-                    let mut squared_grad_sum = na::zero::<Real>();
-
-                    for c in fluid_fluid_contacts
-                        .particle_contacts(i)
-                        .read()
-                        .unwrap()
-                        .iter()
-                    {
-                        let grad_i = c.gradient * fluids[c.j_model].particle_mass(c.j);
-                        squared_grad_sum += grad_i.norm_squared();
-                        grad_sum += grad_i;
-                    }
-
-                    for c in fluid_boundary_contacts
-                        .particle_contacts(i)
-                        .read()
-                        .unwrap()
-                        .iter()
-                    {
-                        let grad_i =
-                            c.gradient * boundaries[c.j_model].volumes[c.j] * fluid_i.density0;
-                        squared_grad_sum += grad_i.norm_squared();
-                        grad_sum += grad_i;
-                    }
-
-                    let denominator = squared_grad_sum + grad_sum.norm_squared();
-
-                    if denominator <= na::convert::<_, Real>(1.0e-5) {
-                        *alpha_i = na::zero::<Real>();
-                    } else {
-                        *alpha_i = na::one::<Real>() / denominator;
-                    }
-                })
-        }
-    }
-
     fn compute_velocity_changes(
         &mut self,
         timestep: &TimestepManager,
@@ -706,10 +652,14 @@ where
         self.compute_boundary_volumes(&contact_manager.boundary_boundary_contacts, boundaries);
 
         for fluid_id in 0..fluids.len() {
+            let fluid_i = &fluids[fluid_id];
             par_iter_mut!(self.densities[fluid_id])
+                .zip(par_iter_mut!(self.alphas[fluid_id]))
                 .enumerate()
-                .for_each(|(i, density)| {
+                .for_each(|(i, (density, alpha_i))| {
                     *density = na::zero::<Real>();
+                    let mut grad_sum = Vector::zeros();
+                    let mut squared_grad_sum = na::zero::<Real>();
 
                     for c in contact_manager.fluid_fluid_contacts[fluid_id]
                         .particle_contacts(i)
@@ -717,7 +667,11 @@ where
                         .unwrap()
                         .iter()
                     {
-                        *density += fluids[c.j_model].particle_mass(c.j) * c.weight;
+                        let particle_mass = fluids[c.j_model].particle_mass(c.j);
+                        *density += particle_mass * c.weight;
+                        let grad_i = c.gradient * particle_mass;
+                        squared_grad_sum += grad_i.norm_squared();
+                        grad_sum += grad_i;
                     }
 
                     for c in contact_manager.fluid_boundary_contacts[fluid_id]
@@ -726,12 +680,19 @@ where
                         .unwrap()
                         .iter()
                     {
-                        *density += boundaries[c.j_model].volumes[c.j]
-                            * fluids[c.i_model].density0
-                            * c.weight;
+                        *density += boundaries[c.j_model].volumes[c.j] * fluid_i.density0 * c.weight;
+                        let grad_i = c.gradient * boundaries[c.j_model].volumes[c.j] * fluid_i.density0;
+                        squared_grad_sum += grad_i.norm_squared();
+                        grad_sum += grad_i;
                     }
 
                     assert!(!density.is_zero());
+                    let denominator = squared_grad_sum + grad_sum.norm_squared();
+                    if denominator <= na::convert::<_, Real>(1.0e-5) {
+                        *alpha_i = na::zero::<Real>();
+                    } else {
+                        *alpha_i = na::one::<Real>() / denominator;
+                    }
                 })
         }
     }
@@ -747,13 +708,6 @@ where
         boundaries: &[Boundary],
     ) {
         counters.solver.pressure_resolution_time.resume();
-
-        self.compute_alphas(
-            &contact_manager.fluid_fluid_contacts,
-            &contact_manager.fluid_boundary_contacts,
-            fluids,
-            boundaries,
-        );
 
         self.divergence_solve(counters, timestep, contact_manager, fluids, boundaries);
 

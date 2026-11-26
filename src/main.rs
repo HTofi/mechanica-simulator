@@ -22,6 +22,10 @@ fn main() -> eframe::Result<()> {
         run_liquid_scaling_benchmark();
         return Ok(());
     }
+    if std::env::args().any(|argument| argument == "--benchmark-attraction") {
+        run_attraction_benchmark();
+        return Ok(());
+    }
     let preferences = scene_io::load_preferences();
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
@@ -70,6 +74,32 @@ fn run_liquid_scaling_benchmark() {
         let scene =
             examples::fluid_tank_scene("Liquid Scaling", 8.0, fluid_top + 0.5, fluid_top, 0);
         fluid_benchmark_case("Liquid scaling", scene);
+    }
+}
+
+fn run_attraction_benchmark() {
+    let radius = model::Scene::default().fluid_particle_radius;
+    let fluid_top = 0.5 + 45.0 * radius * 2.0 + 0.0001;
+    for source_count in [1, 4] {
+        let mut scene =
+            examples::fluid_tank_scene("Liquid Attraction", 8.0, fluid_top + 3.0, fluid_top, 0);
+        scene.gravitational_constant = 0.001;
+        for index in 0..source_count {
+            let mut source = model::Body::new(
+                scene.next_id(),
+                model::Shape::Circle { radius: 0.4 },
+                model::Vec2::new(
+                    (index as f32 - (source_count - 1) as f32 * 0.5) * 2.0,
+                    fluid_top + 1.5,
+                ),
+            );
+            source.name = "Attractor".into();
+            source.body_type = model::BodyType::Static;
+            source.density = 10000.0;
+            source.attraction = true;
+            scene.bodies.push(source);
+        }
+        fluid_benchmark_case("Liquid attraction", scene);
     }
 }
 

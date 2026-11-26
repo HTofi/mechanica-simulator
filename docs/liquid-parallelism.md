@@ -20,6 +20,41 @@ The default `parallel-liquid` feature enables Salva's Rayon support without enab
 
 The fixed-pool results below were recorded before adaptive switching was introduced. `RAYON_NUM_THREADS` controlled the historical fixed pools; the current worker count is controlled through Settings.
 
+## DFSPH batching and attraction reduction
+
+The optimized version combines DFSPH density and alpha calculations in one particle pass and accumulates attraction reactions in Rayon task-local maps before reduction. Compare it with the baseline using:
+
+```sh
+./target/release/physics-sandbox --benchmark
+./target/release/physics-sandbox --benchmark-liquid-scaling
+./target/release/physics-sandbox --benchmark-attraction
+```
+
+The attraction workload uses 2025 particles and either one or four static sources. Values below are medians of three runs of the complete scaling and attraction benchmarks.
+
+| Particles | Baseline ms/step | Optimized ms/step | Baseline / optimized |
+| ---: | ---: | ---: | ---: |
+| 45 | 0.563 | 0.576 | 0.977× |
+| 90 | 0.825 | 0.812 | 1.016× |
+| 180 | 1.504 | 1.450 | 1.037× |
+| 360 | 2.967 | 2.877 | 1.031× |
+| 540 | 4.734 | 4.647 | 1.019× |
+| 720 | 6.631 | 6.406 | 1.035× |
+| 900 | 6.049 | 5.859 | 1.032× |
+| 1080 | 6.896 | 6.593 | 1.046× |
+| 1440 | 8.454 | 8.359 | 1.011× |
+| 1800 | 9.892 | 10.832 | 0.913× |
+| 2160 | 11.675 | 12.126 | 0.963× |
+| 2880 | 15.209 | 16.291 | 0.934× |
+| 4320 | 23.082 | 23.456 | 0.984× |
+
+| Attraction sources | Baseline ms/step | Optimized ms/step | Baseline / optimized |
+| ---: | ---: | ---: | ---: |
+| 1 | 11.774 | 11.556 | 1.019× |
+| 4 | 12.353 | 11.735 | 1.053× |
+
+Small and medium scenes gained about 1–4%, while large-scene scaling showed no clear improvement beyond timing noise. The separate liquid-stress standard benchmark changed from 9.326 to 9.192 ms/step in the single comparison run.
+
 ## Scaling summary
 
 | Particles | Adaptive 4 workers ms/step | Serial ms/step | Rayon 2 threads ms/step | Rayon 4 threads ms/step | Rayon 6 threads ms/step | Rayon 8 threads ms/step | Rayon 16 threads ms/step |

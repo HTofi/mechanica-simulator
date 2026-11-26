@@ -116,6 +116,45 @@ struct AttractionForce {
     shared: Arc<Mutex<AttractionParameters>>,
 }
 
+fn attraction_force(
+    source: &AttractionSource,
+    position: SalvaVector<f32>,
+    particle_mass: f32,
+    gravitational_constant: f32,
+) -> Option<SalvaVector<f32>> {
+    let offset = source.position - position;
+    let distance_squared = offset.norm_squared();
+    if distance_squared <= f32::EPSILON {
+        return None;
+    }
+    let direction = offset / distance_squared.sqrt();
+    Some(
+        direction
+            * (gravitational_constant * source.mass * particle_mass
+                / distance_squared.max(MIN_ATTRACTION_DISTANCE.powi(2))),
+    )
+}
+
+impl AttractionForce {
+    fn snapshot(&self) -> Option<(f32, f32, Vec<AttractionSource>)> {
+        let parameters = self.shared.lock().unwrap();
+        (parameters.gravitational_constant > 0.0 && !parameters.sources.is_empty()).then(|| {
+            (
+                parameters.gravitational_constant,
+                parameters.time_step,
+                parameters.sources.clone(),
+            )
+        })
+    }
+
+    fn merge_reactions(&self, reactions: HashMap<ObjectId, SalvaVector<f32>>) {
+        let mut parameters = self.shared.lock().unwrap();
+        for (id, impulse) in reactions {
+            *parameters.reactions.entry(id).or_default() += impulse;
+        }
+    }
+}
+
 impl NonPressureForce for AttractionForce {
     fn solve(
         &mut self,
@@ -127,35 +166,67 @@ impl NonPressureForce for AttractionForce {
         _boundaries: &[Boundary],
         _densities: &[f32],
     ) {
-        let mut parameters = self.shared.lock().unwrap();
-        if parameters.gravitational_constant <= 0.0 || parameters.sources.is_empty() {
+        let Some((gravitational_constant, time_step, sources)) = self.snapshot() else {
             return;
-        }
-        let AttractionParameters {
-            gravitational_constant,
-            time_step,
-            sources,
-            reactions,
-        } = &mut *parameters;
-        for index in 0..fluid.positions.len() {
-            if fluid.deleted_particles_mask()[index] {
-                continue;
-            }
-            let particle_mass = fluid.particle_mass(index);
-            for source in sources.iter() {
-                let offset = source.position - fluid.positions[index];
-                let distance_squared = offset.norm_squared();
-                if distance_squared <= f32::EPSILON {
+        };
+        #[cfg(feature = "parallel-liquid")]
+        let reactions = {
+            use rayon::prelude::*;
+            let positions = &fluid.positions;
+            let deleted = &fluid.deleted_particles;
+            let volumes = &fluid.volumes;
+            let density = fluid.density0;
+            fluid
+                .accelerations
+                .par_iter_mut()
+                .enumerate()
+                .fold(HashMap::new, |mut reactions, (index, acceleration)| {
+                    if !deleted[index] {
+                        let particle_mass = volumes[index] * density;
+                        for source in &sources {
+                            if let Some(force) = attraction_force(
+                                source,
+                                positions[index],
+                                particle_mass,
+                                gravitational_constant,
+                            ) {
+                                *acceleration += force / particle_mass;
+                                *reactions.entry(source.body).or_default() -= force * time_step;
+                            }
+                        }
+                    }
+                    reactions
+                })
+                .reduce(HashMap::new, |mut left, right| {
+                    for (id, impulse) in right {
+                        *left.entry(id).or_default() += impulse;
+                    }
+                    left
+                })
+        };
+        #[cfg(not(feature = "parallel-liquid"))]
+        let reactions = {
+            let mut reactions = HashMap::new();
+            for index in 0..fluid.positions.len() {
+                if fluid.deleted_particles_mask()[index] {
                     continue;
                 }
-                let direction = offset / distance_squared.sqrt();
-                let force = direction
-                    * (*gravitational_constant * source.mass * particle_mass
-                        / distance_squared.max(MIN_ATTRACTION_DISTANCE.powi(2)));
-                fluid.accelerations[index] += force / particle_mass;
-                *reactions.entry(source.body).or_default() -= force * *time_step;
+                let particle_mass = fluid.particle_mass(index);
+                for source in &sources {
+                    if let Some(force) = attraction_force(
+                        source,
+                        fluid.positions[index],
+                        particle_mass,
+                        gravitational_constant,
+                    ) {
+                        fluid.accelerations[index] += force / particle_mass;
+                        *reactions.entry(source.body).or_default() -= force * time_step;
+                    }
+                }
             }
-        }
+            reactions
+        };
+        self.merge_reactions(reactions);
     }
 }
 
