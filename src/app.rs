@@ -1126,12 +1126,13 @@ impl SandboxApp {
                 );
                 self.status = "Trace cleared".into();
             }
-            if result.changed
+            let edit_occurred = previous != self.scene
+                || result.resize_body.is_some()
                 || result.delete_joint.is_some()
                 || result.delete_tracer.is_some()
                 || result.delete_fluid.is_some()
-                || result.freeze_body.is_some()
-            {
+                || result.freeze_body.is_some();
+            if edit_occurred {
                 let particle_radius_changed =
                     previous.fluid_particle_radius != self.scene.fluid_particle_radius;
                 let resized_body = result.resize_body.map(|(id, _, _)| id);
@@ -2512,6 +2513,24 @@ mod tests {
         output
     }
 
+    fn run_inspector(
+        app: &mut SandboxApp,
+        context: &egui::Context,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
+        let viewport = Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 900.0));
+        let mut output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(viewport),
+                events,
+                ..Default::default()
+            },
+            |ui| app.show_inspector(ui),
+        );
+        output.textures_delta.clear();
+        output
+    }
+
     fn pointer_button(position: Pos2, pressed: bool) -> egui::Event {
         egui::Event::PointerButton {
             pos: position,
@@ -2725,6 +2744,149 @@ mod tests {
         app.delete_selected();
         assert!(app.scene.fluids.is_empty());
         assert!(app.selected.is_empty());
+    }
+
+    fn type_restitution(app: &mut SandboxApp, context: &egui::Context, value: &str) {
+        let position = Pos2::new(140.0, 365.0);
+        run_inspector(app, context, vec![egui::Event::PointerMoved(position)]);
+        run_inspector(app, context, vec![primary_button(position, true)]);
+        run_inspector(app, context, vec![primary_button(position, false)]);
+        run_inspector(
+            app,
+            context,
+            vec![
+                egui::Event::ModifiersChanged(egui::Modifiers::CTRL),
+                egui::Event::Key {
+                    key: egui::Key::A,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::CTRL,
+                },
+                egui::Event::Key {
+                    key: egui::Key::A,
+                    physical_key: None,
+                    pressed: false,
+                    repeat: false,
+                    modifiers: egui::Modifiers::CTRL,
+                },
+                egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+                egui::Event::Text(value.into()),
+                egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        run_inspector(app, context, vec![]);
+    }
+
+    #[test]
+    fn typed_restitution_edits_survive_paused_undo_and_redo() {
+        let mut ground = Body::new(
+            1,
+            Shape::Box {
+                half_extents: Vec2::new(5.0, 0.5),
+            },
+            Vec2::ZERO,
+        );
+        ground.body_type = crate::model::BodyType::Static;
+        let mut app = test_app(vec![ground]);
+        app.tool = Tool::Box;
+        app.finish_drag_shape(Vec2::new(-0.5, 2.0), Vec2::new(0.5, 3.0), false);
+        let id = app.selected[0];
+        let initial_position = app.scene.body(id).unwrap().position;
+        let context = egui::Context::default();
+
+        type_restitution(&mut app, &context, "1");
+        assert_eq!(app.scene.body(id).unwrap().restitution, 1.0);
+        app.selected = vec![1];
+        type_restitution(&mut app, &context, "1");
+        assert_eq!(app.scene.body(1).unwrap().restitution, 1.0);
+
+        app.play_pause();
+        for _ in 0..60 {
+            app.physics.step(&mut app.scene, None);
+        }
+        app.play_pause();
+        app.undo();
+        assert_eq!(app.scene.body(id).unwrap().position, initial_position);
+        assert_eq!(app.scene.body(id).unwrap().restitution, 1.0);
+        assert_eq!(app.scene.body(1).unwrap().restitution, 1.0);
+        run_inspector(&mut app, &context, vec![]);
+
+        app.undo();
+        app.undo();
+        assert_eq!(app.scene.body(id).unwrap().restitution, 0.1);
+        assert_eq!(app.scene.body(1).unwrap().restitution, 0.1);
+        assert_eq!(app.scene.body(id).unwrap().position, initial_position);
+
+        app.redo();
+        app.redo();
+        app.redo();
+        assert_eq!(app.scene.body(id).unwrap().restitution, 1.0);
+        assert_eq!(app.scene.body(1).unwrap().restitution, 1.0);
+        assert_ne!(app.scene.body(id).unwrap().position, initial_position);
+        assert!(app.history.can_undo());
+        assert!(!app.history.can_redo());
+    }
+
+    #[test]
+    fn paused_undo_restores_material_edits_and_positions() {
+        let mut ground = Body::new(
+            1,
+            Shape::Box {
+                half_extents: Vec2::new(5.0, 0.5),
+            },
+            Vec2::ZERO,
+        );
+        ground.body_type = crate::model::BodyType::Static;
+        let mut app = test_app(vec![ground]);
+        app.tool = Tool::Box;
+        app.finish_drag_shape(Vec2::new(-0.5, 2.0), Vec2::new(0.5, 3.0), false);
+        let id = app.selected[0];
+        let initial_position = app.scene.body(id).unwrap().position;
+
+        app.record_edit();
+        app.scene.body_mut(id).unwrap().restitution = 1.0;
+        app.rebuild_after_edit();
+        app.record_edit();
+        app.scene.body_mut(1).unwrap().restitution = 1.0;
+        app.rebuild_after_edit();
+
+        app.play_pause();
+        for _ in 0..60 {
+            app.physics.step(&mut app.scene, None);
+        }
+        assert_ne!(
+            app.physics.rigid_body(id).unwrap().translation().y,
+            initial_position.y
+        );
+        app.play_pause();
+
+        app.undo();
+        assert!(!app.running);
+        assert_eq!(app.scene.body(id).unwrap().position, initial_position);
+        assert_eq!(app.scene.body(id).unwrap().restitution, 1.0);
+        assert_eq!(app.scene.body(1).unwrap().restitution, 1.0);
+
+        app.undo();
+        app.undo();
+        assert_eq!(app.scene.body(id).unwrap().restitution, 0.1);
+        assert_eq!(app.scene.body(1).unwrap().restitution, 0.1);
+        assert_eq!(app.scene.body(id).unwrap().position, initial_position);
+
+        app.redo();
+        app.redo();
+        app.redo();
+        assert_eq!(app.scene.body(id).unwrap().restitution, 1.0);
+        assert_eq!(app.scene.body(1).unwrap().restitution, 1.0);
+        assert_ne!(app.scene.body(id).unwrap().position, initial_position);
+        assert!(app.history.can_undo());
+        assert!(!app.history.can_redo());
     }
 
     #[test]
