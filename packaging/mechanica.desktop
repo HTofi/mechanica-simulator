@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Physics Sandbox
+Name=Mechanica
 Comment=Create and explore interactive 2D physics scenes
-Exec=physics-sandbox
+Exec=mechanica
 Terminal=false
 Categories=Education;Science;Simulation;
 Keywords=physics;sandbox;simulation;education;

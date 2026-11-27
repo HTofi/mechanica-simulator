@@ -29,14 +29,14 @@ fn main() -> eframe::Result<()> {
     let preferences = scene_io::load_preferences();
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Physics Sandbox")
+            .with_title("Mechanica")
             .with_inner_size(preferences.window_size)
             .with_min_inner_size([900.0, 600.0])
             .with_maximized(preferences.maximized),
         ..Default::default()
     };
     eframe::run_native(
-        "Physics Sandbox",
+        "Mechanica",
         options,
         Box::new(|context| Ok(Box::new(SandboxApp::new(context)))),
     )

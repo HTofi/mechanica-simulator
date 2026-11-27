@@ -1,9 +1,9 @@
 [package]
-name = "physics-sandbox"
+name = "mechanica"
 version = "0.1.0"
 edition = "2024"
-description = "A friendly native 2D physics sandbox for Linux"
-license = "MIT"
+description = "An interactive 2D physics sandbox for Linux"
+license = "GPL-2.0-or-later"
 
 [features]
 default = ["parallel-liquid"]

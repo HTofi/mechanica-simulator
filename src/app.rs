@@ -342,7 +342,7 @@ impl SandboxApp {
 
     fn open_dialog(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter("Physics Sandbox scene", &["json", "psandbox"])
+            .add_filter("Mechanica scene", &["json", "psandbox"])
             .pick_file()
         {
             match scene_io::load(&path) {
@@ -360,7 +360,7 @@ impl SandboxApp {
     fn save(&mut self, ask_for_path: bool) -> bool {
         let path = if ask_for_path || self.current_file.is_none() {
             rfd::FileDialog::new()
-                .add_filter("Physics Sandbox scene", &["json", "psandbox"])
+                .add_filter("Mechanica scene", &["json", "psandbox"])
                 .set_file_name("scene.json")
                 .save_file()
         } else {
@@ -2270,7 +2270,7 @@ impl eframe::App for SandboxApp {
             }
         }
         let title = format!(
-            "{}{} — Physics Sandbox",
+            "{}{} — Mechanica",
             self.scene.name,
             if self.dirty { " *" } else { "" }
         );

@@ -8,12 +8,12 @@ Current adaptive and serial comparison:
 
 ```sh
 cargo build --release
-./target/release/physics-sandbox --benchmark
-./target/release/physics-sandbox --benchmark-liquid-scaling
+./target/release/mechanica --benchmark
+./target/release/mechanica --benchmark-liquid-scaling
 
 cargo build --release --no-default-features
-./target/release/physics-sandbox --benchmark
-./target/release/physics-sandbox --benchmark-liquid-scaling
+./target/release/mechanica --benchmark
+./target/release/mechanica --benchmark-liquid-scaling
 ```
 
 The default `parallel-liquid` feature enables Salva's Rayon support without enabling Rapier parallelism. Current adaptive execution uses one worker below 900 particles and the Settings-owned worker count (default 4) at or above 900. The persisted setting includes a physical-core hint. `--no-default-features` provides fully serial execution.
@@ -25,9 +25,9 @@ The fixed-pool results below were recorded before adaptive switching was introdu
 The optimized version combines DFSPH density and alpha calculations in one particle pass and accumulates attraction reactions in Rayon task-local maps before reduction. Compare it with the baseline using:
 
 ```sh
-./target/release/physics-sandbox --benchmark
-./target/release/physics-sandbox --benchmark-liquid-scaling
-./target/release/physics-sandbox --benchmark-attraction
+./target/release/mechanica --benchmark
+./target/release/mechanica --benchmark-liquid-scaling
+./target/release/mechanica --benchmark-attraction
 ```
 
 The attraction workload uses 2025 particles and either one or four static sources. Values below are medians of three runs of the complete scaling and attraction benchmarks.
