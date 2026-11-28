@@ -53,7 +53,6 @@ enum PendingAction {
     New,
     Open,
     Replace(Box<Scene>),
-    Quit,
 }
 
 pub struct SandboxApp {
@@ -336,7 +335,6 @@ impl SandboxApp {
             }
             PendingAction::Open => self.open_dialog(),
             PendingAction::Replace(scene) => self.set_scene(*scene),
-            PendingAction::Quit => std::process::exit(0),
         }
     }
 
@@ -483,6 +481,14 @@ impl SandboxApp {
             self.physics.sync_scene(&mut self.scene, 1.0);
         }
         self.physics.rebuild(&self.scene);
+    }
+
+    fn save_recovery_snapshot(&mut self) {
+        let mut scene = self.scene.clone();
+        scene.camera = Some(self.camera.into());
+        if let Err(error) = scene_io::save_recovery(&scene) {
+            self.status = error;
+        }
     }
 
     fn restore_history_scene(&mut self, scene: Scene) {
@@ -2387,18 +2393,13 @@ impl eframe::App for SandboxApp {
             }
         }
         if self.dirty && self.last_recovery.elapsed() >= Duration::from_secs(5) {
-            let mut scene = self.scene.clone();
-            scene.camera = Some(self.camera.into());
-            if let Err(error) = scene_io::save_recovery(&scene) {
-                self.status = error;
-            }
+            self.save_recovery_snapshot();
             self.last_recovery = Instant::now();
         }
         if context.input(|input| input.viewport().close_requested()) {
             self.save_preferences();
             if self.dirty {
-                context.send_viewport_cmd(ViewportCommand::CancelClose);
-                self.pending = Some(PendingAction::Quit);
+                self.save_recovery_snapshot();
             } else {
                 scene_io::clear_recovery();
             }
