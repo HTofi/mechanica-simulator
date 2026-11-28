@@ -4,6 +4,8 @@
 
 Mechanica is an interactive 2D physics sandbox for Linux, designed for classroom demonstrations, experiments, and play. Create a scene, press Play, and immediately manipulate the objects to explore how they respond.
 
+Mechanica is written in Rust and uses **egui/eframe** for the native interface, **Rapier** for rigid-body physics, **Salva** for particle liquids, and **geo** for Boolean geometry.
+
 ## Main features
 
 - **Shape creation and editing:** boxes, disks, and convex or concave polygons; move, rotate, resize, duplicate, and drag objects.
