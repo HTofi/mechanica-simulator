@@ -835,25 +835,44 @@ impl Scene {
             .map(|body| body.id)
     }
 
+    fn body_z_target(&self, id: ObjectId, forward: bool) -> Option<usize> {
+        let index = self.bodies.iter().position(|body| body.id == id)?;
+        let selected = &self.bodies[index];
+        if forward {
+            (index + 1..self.bodies.len())
+                .find(|other| bodies_overlap(selected, &self.bodies[*other]))
+        } else {
+            (0..index)
+                .rev()
+                .find(|other| bodies_overlap(selected, &self.bodies[*other]))
+        }
+    }
+
+    pub fn can_move_body_forward(&self, id: ObjectId) -> bool {
+        self.body_z_target(id, true).is_some()
+    }
+
+    pub fn can_move_body_backward(&self, id: ObjectId) -> bool {
+        self.body_z_target(id, false).is_some()
+    }
+
     pub fn move_body_forward(&mut self, id: ObjectId) -> bool {
-        let Some(index) = self.bodies.iter().position(|body| body.id == id) else {
+        let Some(other) = self.body_z_target(id, true) else {
             return false;
         };
-        if index + 1 >= self.bodies.len() {
-            return false;
-        }
-        self.bodies.swap(index, index + 1);
+        let index = self.bodies.iter().position(|body| body.id == id).unwrap();
+        let body = self.bodies.remove(index);
+        self.bodies.insert(other, body);
         true
     }
 
     pub fn move_body_backward(&mut self, id: ObjectId) -> bool {
-        let Some(index) = self.bodies.iter().position(|body| body.id == id) else {
+        let Some(other) = self.body_z_target(id, false) else {
             return false;
         };
-        let Some(other) = index.checked_sub(1) else {
-            return false;
-        };
-        self.bodies.swap(index, other);
+        let index = self.bodies.iter().position(|body| body.id == id).unwrap();
+        let body = self.bodies.remove(index);
+        self.bodies.insert(other, body);
         true
     }
 
@@ -1394,6 +1413,21 @@ fn geo_ring(points: impl IntoIterator<Item = Vec2>) -> geo::LineString<f64> {
 }
 
 const CARVE_CIRCLE_SEGMENTS: usize = 128;
+
+pub fn bodies_overlap(first: &Body, second: &Body) -> bool {
+    use geo::Intersects as _;
+
+    let (first_min, first_max) = first.world_bounds();
+    let (second_min, second_max) = second.world_bounds();
+    if first_max.x < second_min.x
+        || second_max.x < first_min.x
+        || first_max.y < second_min.y
+        || second_max.y < first_min.y
+    {
+        return false;
+    }
+    body_geo(first).intersects(&body_geo(second))
+}
 
 fn body_geo(body: &Body) -> geo::MultiPolygon<f64> {
     let polygons = match &body.shape {
@@ -1955,6 +1989,32 @@ mod tests {
             scene.bodies.iter().map(|body| body.id).collect::<Vec<_>>(),
             [1, 2, 3]
         );
+    }
+
+    #[test]
+    fn z_reordering_skips_nonoverlapping_bodies() {
+        let a = Body::new(1, Shape::Circle { radius: 1.0 }, Vec2::ZERO);
+        let b = Body::new(2, Shape::Circle { radius: 1.0 }, Vec2::new(10.0, 0.0));
+        let c = Body::new(3, Shape::Circle { radius: 1.0 }, Vec2::new(0.25, 0.0));
+        let mut scene = Scene {
+            bodies: vec![a, b, c],
+            ..Scene::default()
+        };
+        let original = scene.clone();
+        assert!(!scene.can_move_body_backward(1));
+        assert!(scene.move_body_forward(1));
+        assert_eq!(
+            scene.bodies.iter().map(|body| body.id).collect::<Vec<_>>(),
+            [2, 3, 1]
+        );
+        scene = original;
+        assert!(scene.move_body_backward(3));
+        assert_eq!(
+            scene.bodies.iter().map(|body| body.id).collect::<Vec<_>>(),
+            [3, 1, 2]
+        );
+        assert!(!scene.can_move_body_forward(2));
+        assert!(!scene.can_move_body_backward(2));
     }
 
     #[test]

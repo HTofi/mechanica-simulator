@@ -1385,12 +1385,12 @@ impl SandboxApp {
             .filter(|id| self.scene.body(**id).is_some())
             .count();
         let has_body = body_count > 0;
-        let selected_index = (self.selected.len() == 1)
+        let selected_body = (self.selected.len() == 1)
             .then(|| self.selected[0])
-            .and_then(|id| self.scene.bodies.iter().position(|body| body.id == id));
-        let can_move_forward =
-            selected_index.is_some_and(|index| index + 1 < self.scene.bodies.len());
-        let can_move_backward = selected_index.is_some_and(|index| index > 0);
+            .filter(|id| self.scene.body(*id).is_some());
+        let can_move_forward = selected_body.is_some_and(|id| self.scene.can_move_body_forward(id));
+        let can_move_backward =
+            selected_body.is_some_and(|id| self.scene.can_move_body_backward(id));
         egui::Popup::context_menu(response)
             .open_memory(open)
             .show(|ui| {
@@ -1404,7 +1404,7 @@ impl SandboxApp {
                 }
                 if ui
                     .add_enabled(can_move_forward, egui::Button::new("Move forward"))
-                    .on_hover_text("Move this body one step toward the front")
+                    .on_hover_text("Move this body past the next overlapping body toward the front")
                     .clicked()
                 {
                     self.move_selected_z(true);
@@ -1412,7 +1412,7 @@ impl SandboxApp {
                 }
                 if ui
                     .add_enabled(can_move_backward, egui::Button::new("Move backward"))
-                    .on_hover_text("Move this body one step toward the back")
+                    .on_hover_text("Move this body past the next overlapping body toward the back")
                     .clicked()
                 {
                     self.move_selected_z(false);
