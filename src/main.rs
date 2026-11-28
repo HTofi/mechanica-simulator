@@ -27,9 +27,12 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
     let preferences = scene_io::load_preferences();
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../logo/Mechanica_Logo.png"))
+        .expect("embedded application icon must be a valid PNG");
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Mechanica")
+            .with_icon(icon)
             .with_inner_size(preferences.window_size)
             .with_min_inner_size([900.0, 600.0])
             .with_maximized(preferences.maximized),
