@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.htofi.mechanica</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-2.0-or-later</project_license>
+  <name>Mechanica</name>
+  <summary>Interactive 2D physics sandbox for demonstrations and experiments</summary>
+  <description>
+    <p>
+      Mechanica is a native Linux physics sandbox for classroom demonstrations,
+      experiments, and play. Create scenes, run them in real time, and manipulate
+      objects to explore rigid-body mechanics and particle liquids.
+    </p>
+    <p>
+      Features include shape creation and editing, Boolean carving, collision
+      layers and masks, materials, axles and motors, springs, Newtonian attraction,
+      liquid coupling, trajectory tracers, live plots with CSV export, undo/redo,
+      and versioned scene persistence with automatic recovery.
+    </p>
+    <p>
+      Mechanica is intended for interactive education and exploration, not
+      engineering-grade numerical analysis.
+    </p>
+  </description>
+  <launchable type="desktop-id">Mechanica.desktop</launchable>
+  <developer id="io.github.htofi">
+    <name>Mechanica contributors</name>
+  </developer>
+  <url type="homepage">https://github.com/HTofi/mechanica-simulator</url>
+  <url type="bugtracker">https://github.com/HTofi/mechanica-simulator/issues</url>
+  <url type="vcs-browser">https://github.com/HTofi/mechanica-simulator</url>
+  <categories>
+    <category>Education</category>
+    <category>Science</category>
+    <category>Simulation</category>
+  </categories>
+  <keywords>
+    <keyword>physics</keyword>
+    <keyword>sandbox</keyword>
+    <keyword>simulation</keyword>
+    <keyword>education</keyword>
+    <keyword>mechanics</keyword>
+  </keywords>
+  <releases>
+    <release version="0.1.0" date="2026-11-28">
+      <description>
+        <p>First public release of Mechanica.</p>
+      </description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>
