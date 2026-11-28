@@ -32,6 +32,7 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Mechanica")
+            .with_app_id("Mechanica")
             .with_icon(icon)
             .with_inner_size(preferences.window_size)
             .with_min_inner_size([900.0, 600.0])
