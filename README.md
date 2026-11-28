@@ -8,7 +8,6 @@ Mechanica is an interactive 2D physics sandbox for Linux, designed for classroom
 
 - **Shape creation and editing:** boxes, disks, and convex or concave polygons; move, rotate, resize, duplicate, and drag objects.
 - **Boolean carving:** subtract one shape from other overlapping shapes while preserving the cutter. Carving supports concave results, holes, and disconnected pieces.
-- **Back-to-front ordering:** move objects forward or backward through the overlapping stack.
 - **Collision filtering:** assign objects to eight collision layers and choose which layers each object collides with. Both objects must permit each other's layer.
 - **Materials:** adjust mass, density, friction, restitution, and continuous collision detection for fast objects.
 - **Mechanisms:** connect objects with axles, motors, glue joints, and springs.
@@ -46,7 +45,7 @@ The AppImage contains the application, desktop entry, and official icons. Moving
 
 Mechanica is intended for interactive education and exploration, not engineering-grade numerical analysis. Real-time simulation involves approximations:
 
-- **Vertical collisions dissipate energy.** Objects bouncing vertically under gravity can lose energy even with restitution set to 1. This is not limited to small-amplitude bounces; it can occur at all amplitudes. Increasing **solver iterations** and **physics substeps** in Settings reduces this effect but may not eliminate it.
+- **Vertical collisions dissipate energy.** Objects bouncing vertically under gravity can lose energy even with restitution set to 1. Increasing **solver iterations** and **physics substeps** in Settings reduces this effect but may not eliminate it.
 - **Small objects can overlap under heavy loads.** Very small objects, or objects with large mass ratios, may penetrate each other or the ground under strong contact forces. Higher solver accuracy can improve the result but does not guarantee separation.
 - **Fast motion can be approximate.** The simulation uses fixed outer steps at 120 Hz, with configurable internal substeps. Increasing substeps and enabling CCD on fast bodies reduces tunneling, but extreme speeds and small sizes remain challenging.
 - **Carved curves are polygonal.** Disks used in carving operations are approximated with 128 segments. Uncarved disks retain their exact circular collision shape.
@@ -72,10 +71,6 @@ $XDG_STATE_HOME/physics-sandbox/recovery.json
 ```
 
 Mechanica writes recovery data every five seconds while unsaved changes exist and once more when the window closes. Closing the window does not display a confirmation dialog; the recovery snapshot reopens automatically on the next launch. Explicitly saving or opening a scene clears the recovery file as appropriate.
-
-## Platform note
-
-On KDE/Wayland, the window title bar may display the generic Wayland icon when the application has not been registered with the desktop environment. This is a cosmetic limitation of the current `eframe`/`winit` stack and does not affect the taskbar icon or application behavior.
 
 ## License
 
