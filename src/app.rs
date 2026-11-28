@@ -690,6 +690,32 @@ impl SandboxApp {
         self.rebuild_after_edit();
     }
 
+    fn move_selected_z(&mut self, forward: bool) {
+        let Some(id) = self
+            .selected
+            .first()
+            .copied()
+            .filter(|id| self.selected.len() == 1 && self.scene.body(*id).is_some())
+        else {
+            return;
+        };
+        let previous = self.scene.clone();
+        let moved = if forward {
+            self.scene.move_body_forward(id)
+        } else {
+            self.scene.move_body_backward(id)
+        };
+        if moved {
+            self.history.record(&previous);
+            self.dirty = true;
+            self.status = if forward {
+                "Moved body forward".into()
+            } else {
+                "Moved body backward".into()
+            };
+        }
+    }
+
     fn finish_selection_drag(&mut self) {
         let Some(selection) = self.selection_drag.take() else {
             return;
@@ -1359,6 +1385,12 @@ impl SandboxApp {
             .filter(|id| self.scene.body(**id).is_some())
             .count();
         let has_body = body_count > 0;
+        let selected_index = (self.selected.len() == 1)
+            .then(|| self.selected[0])
+            .and_then(|id| self.scene.bodies.iter().position(|body| body.id == id));
+        let can_move_forward =
+            selected_index.is_some_and(|index| index + 1 < self.scene.bodies.len());
+        let can_move_backward = selected_index.is_some_and(|index| index > 0);
         egui::Popup::context_menu(response)
             .open_memory(open)
             .show(|ui| {
@@ -1369,6 +1401,22 @@ impl SandboxApp {
                         "objects"
                     };
                     ui.label(format!("{} {noun} selected", self.selected.len()));
+                }
+                if ui
+                    .add_enabled(can_move_forward, egui::Button::new("Move forward"))
+                    .on_hover_text("Move this body one step toward the front")
+                    .clicked()
+                {
+                    self.move_selected_z(true);
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(can_move_backward, egui::Button::new("Move backward"))
+                    .on_hover_text("Move this body one step toward the back")
+                    .clicked()
+                {
+                    self.move_selected_z(false);
+                    ui.close();
                 }
                 if body_count == 1
                     && self.selected.len() == 1
@@ -2247,7 +2295,7 @@ impl SandboxApp {
                         ("Right mouse drag", "Pan"),
                         (
                             "Right click object",
-                            "Carve out / Duplicate / Delete / Freeze selection",
+                            "Reorder / Carve out / Duplicate / Delete / Freeze selection",
                         ),
                         ("Escape / Enter", "Cancel / finish polygon"),
                     ] {
@@ -2684,6 +2732,67 @@ mod tests {
     }
 
     #[test]
+    fn z_reordering_is_one_step_and_preserves_history() {
+        let first = Body::new(1, Shape::Circle { radius: 1.0 }, Vec2::ZERO);
+        let second = Body::new(2, Shape::Circle { radius: 1.0 }, Vec2::ZERO);
+        let mut app = test_app(vec![first, second]);
+        app.selected = vec![1];
+        app.move_selected_z(true);
+        assert_eq!(
+            app.scene
+                .bodies
+                .iter()
+                .map(|body| body.id)
+                .collect::<Vec<_>>(),
+            [2, 1]
+        );
+        assert_eq!(app.scene.hit_test(Vec2::ZERO), Some(1));
+        assert!(app.dirty);
+
+        app.undo();
+        assert_eq!(
+            app.scene
+                .bodies
+                .iter()
+                .map(|body| body.id)
+                .collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert_eq!(app.scene.hit_test(Vec2::ZERO), Some(2));
+        app.redo();
+        assert_eq!(
+            app.scene
+                .bodies
+                .iter()
+                .map(|body| body.id)
+                .collect::<Vec<_>>(),
+            [2, 1]
+        );
+
+        app.move_selected_z(true);
+        app.undo();
+        assert_eq!(
+            app.scene
+                .bodies
+                .iter()
+                .map(|body| body.id)
+                .collect::<Vec<_>>(),
+            [1, 2]
+        );
+        app.redo();
+        app.move_selected_z(false);
+        assert_eq!(
+            app.scene
+                .bodies
+                .iter()
+                .map(|body| body.id)
+                .collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert!(app.history.can_undo());
+    }
+
+    #[test]
     fn carve_preserves_cutter_and_supports_undo_and_no_overlap() {
         let target = Body::new(
             1,
@@ -2746,6 +2855,8 @@ mod tests {
         let idle = run_canvas(&mut app, &context, vec![]);
         assert_selection_menu(&idle);
         assert!(output_contains_text(&idle, "Carve out"));
+        assert!(output_contains_text(&idle, "Move forward"));
+        assert!(output_contains_text(&idle, "Move backward"));
 
         let empty = Pos2::new(20.0, 20.0);
         run_canvas(&mut app, &context, vec![egui::Event::PointerMoved(empty)]);

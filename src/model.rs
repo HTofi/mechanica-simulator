@@ -835,6 +835,28 @@ impl Scene {
             .map(|body| body.id)
     }
 
+    pub fn move_body_forward(&mut self, id: ObjectId) -> bool {
+        let Some(index) = self.bodies.iter().position(|body| body.id == id) else {
+            return false;
+        };
+        if index + 1 >= self.bodies.len() {
+            return false;
+        }
+        self.bodies.swap(index, index + 1);
+        true
+    }
+
+    pub fn move_body_backward(&mut self, id: ObjectId) -> bool {
+        let Some(index) = self.bodies.iter().position(|body| body.id == id) else {
+            return false;
+        };
+        let Some(other) = index.checked_sub(1) else {
+            return false;
+        };
+        self.bodies.swap(index, other);
+        true
+    }
+
     pub fn selection_bounds(&self, selected: &[ObjectId]) -> Option<(Vec2, Vec2)> {
         let mut bounds: Option<(Vec2, Vec2)> = None;
         for body in self
@@ -1899,6 +1921,40 @@ mod tests {
         }
         assert_eq!(scene.body(3).unwrap().linear_velocity, Vec2::new(1.0, 2.0));
         assert_eq!(scene.body(3).unwrap().angular_velocity, 3.0);
+    }
+
+    #[test]
+    fn body_z_reordering_moves_one_step_and_stops_at_edges() {
+        let mut scene = Scene::default();
+        for id in 1..=3 {
+            scene
+                .bodies
+                .push(Body::new(id, Shape::Circle { radius: 1.0 }, Vec2::ZERO));
+        }
+        assert!(!scene.move_body_backward(1));
+        assert!(!scene.move_body_forward(3));
+        assert!(scene.move_body_forward(1));
+        assert_eq!(
+            scene.bodies.iter().map(|body| body.id).collect::<Vec<_>>(),
+            [2, 1, 3]
+        );
+        assert_eq!(scene.hit_test(Vec2::ZERO), Some(3));
+        assert!(scene.move_body_forward(1));
+        assert_eq!(
+            scene.bodies.iter().map(|body| body.id).collect::<Vec<_>>(),
+            [2, 3, 1]
+        );
+        assert_eq!(scene.hit_test(Vec2::ZERO), Some(1));
+        assert!(scene.move_body_backward(1));
+        assert_eq!(
+            scene.bodies.iter().map(|body| body.id).collect::<Vec<_>>(),
+            [2, 1, 3]
+        );
+        assert!(scene.move_body_backward(1));
+        assert_eq!(
+            scene.bodies.iter().map(|body| body.id).collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
     }
 
     #[test]
