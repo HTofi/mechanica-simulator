@@ -525,12 +525,7 @@ impl SandboxApp {
         }
     }
 
-    fn delete_selected(&mut self) {
-        if self.selected.is_empty() {
-            return;
-        }
-        let removed: std::collections::HashSet<_> = self.selected.iter().copied().collect();
-        self.record_edit();
+    fn remove_bodies(&mut self, removed: &std::collections::HashSet<ObjectId>) {
         self.plots.retain(|id, _| !removed.contains(id));
         self.scene.bodies.retain(|body| !removed.contains(&body.id));
         self.scene
@@ -565,8 +560,84 @@ impl SandboxApp {
         }
         self.selection_drag = None;
         self.resize_drag = None;
+    }
+
+    fn delete_selected(&mut self) {
+        if self.selected.is_empty() {
+            return;
+        }
+        let removed: std::collections::HashSet<_> = self.selected.iter().copied().collect();
+        self.record_edit();
+        self.remove_bodies(&removed);
         self.selected.clear();
         self.rebuild_after_edit();
+    }
+
+    fn carve_selected(&mut self) {
+        let Some(cutter_id) = self
+            .selected
+            .first()
+            .copied()
+            .filter(|id| self.selected.len() == 1 && self.scene.body(*id).is_some())
+        else {
+            return;
+        };
+        if self.running {
+            self.physics.sync_scene(&mut self.scene, 1.0);
+        }
+        let cutter = self.scene.body(cutter_id).unwrap().clone();
+        let replacements: Vec<_> = self
+            .scene
+            .bodies
+            .iter()
+            .filter(|body| body.id != cutter_id)
+            .filter_map(|body| {
+                let shape = crate::model::carve_shape(body, &cutter);
+                (shape.as_ref() != Some(&body.shape)).then_some((body.id, shape))
+            })
+            .collect();
+        if replacements.is_empty() {
+            self.status = "Place the cutter over another body to carve it".into();
+            return;
+        }
+
+        let affected: Vec<_> = replacements.iter().map(|(id, _)| *id).collect();
+        let carved_count = affected.len();
+        let mut removed = std::collections::HashSet::from([cutter_id]);
+        self.record_edit();
+        for (id, shape) in replacements {
+            if let Some(shape) = shape {
+                self.scene.body_mut(id).unwrap().shape = shape;
+            } else {
+                removed.insert(id);
+            }
+        }
+        self.remove_bodies(&removed);
+        self.selected = affected
+            .iter()
+            .copied()
+            .filter(|id| self.scene.body(*id).is_some())
+            .collect();
+        for id in affected {
+            self.traces.retain(|trace_id, _| {
+                self.scene
+                    .tracers
+                    .iter()
+                    .any(|tracer| tracer.id == *trace_id && tracer.body != id)
+            });
+        }
+        self.rebuild_after_edit();
+        traces::record_traces(
+            &mut self.traces,
+            &self.scene,
+            &self.physics,
+            self.clock.simulation_time,
+        );
+        self.status = if carved_count == 1 {
+            "Carved 1 body and removed the cutter".into()
+        } else {
+            format!("Carved {carved_count} bodies and removed the cutter")
+        };
     }
 
     fn duplicate_selected(&mut self) {
@@ -1299,6 +1370,18 @@ impl SandboxApp {
                     };
                     ui.label(format!("{} {noun} selected", self.selected.len()));
                 }
+                if body_count == 1
+                    && self.selected.len() == 1
+                    && ui
+                        .button("Carve out")
+                        .on_hover_text(
+                            "Subtract this body from every overlapping body, then remove the cutter",
+                        )
+                        .clicked()
+                {
+                    self.carve_selected();
+                    ui.close();
+                }
                 if has_body && ui.button("Duplicate").clicked() {
                     self.duplicate_selected();
                     ui.close();
@@ -1375,7 +1458,7 @@ impl SandboxApp {
                         scale.x.max(0.005 / half_extents.x),
                         scale.y.max(0.005 / half_extents.y),
                     ),
-                    Shape::Polygon { .. } => {
+                    Shape::Polygon { .. } | Shape::MultiPolygon { .. } => {
                         Vec2::new(scale.x.max(0.000001), scale.y.max(0.000001))
                     }
                 };
@@ -2162,7 +2245,10 @@ impl SandboxApp {
                         ("Ctrl+N / Ctrl+O / Ctrl+S", "New / open / save"),
                         ("Mouse wheel", "Zoom at pointer"),
                         ("Right mouse drag", "Pan"),
-                        ("Right click object", "Duplicate / Delete / Freeze selection"),
+                        (
+                            "Right click object",
+                            "Carve out / Duplicate / Delete / Freeze selection",
+                        ),
                         ("Escape / Enter", "Cancel / finish polygon"),
                     ] {
                         ui.label(RichText::new(key).monospace());
@@ -2598,6 +2684,52 @@ mod tests {
     }
 
     #[test]
+    fn carve_removes_cutter_and_supports_undo_and_no_overlap() {
+        let target = Body::new(
+            1,
+            Shape::Box {
+                half_extents: Vec2::new(1.0, 1.0),
+            },
+            Vec2::ZERO,
+        );
+        let cutter = Body::new(2, Shape::Circle { radius: 0.5 }, Vec2::new(0.0, 1.0));
+        let mut app = test_app(vec![target, cutter]);
+        app.selected = vec![2];
+        app.carve_selected();
+
+        assert!(app.scene.body(2).is_none());
+        assert!(matches!(
+            app.scene.body(1).unwrap().shape,
+            Shape::Polygon { .. }
+        ));
+        assert_eq!(app.selected, vec![1]);
+        assert!(app.dirty);
+        assert!(app.history.can_undo());
+
+        app.undo();
+        assert!(app.scene.body(2).is_some());
+        assert!(matches!(
+            app.scene.body(1).unwrap().shape,
+            Shape::Box { .. }
+        ));
+        app.redo();
+        assert!(app.scene.body(2).is_none());
+        assert!(matches!(
+            app.scene.body(1).unwrap().shape,
+            Shape::Polygon { .. }
+        ));
+
+        let target = Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO);
+        let cutter = Body::new(2, Shape::Circle { radius: 0.5 }, Vec2::new(10.0, 0.0));
+        let mut app = test_app(vec![target, cutter]);
+        app.selected = vec![2];
+        app.carve_selected();
+        assert_eq!(app.scene.bodies.len(), 2);
+        assert!(!app.history.can_undo());
+        assert!(!app.dirty);
+    }
+
+    #[test]
     fn selection_menu_persists_and_empty_space_does_not_open_it() {
         let mut app = test_app(vec![Body::new(
             1,
@@ -2613,6 +2745,7 @@ mod tests {
 
         let idle = run_canvas(&mut app, &context, vec![]);
         assert_selection_menu(&idle);
+        assert!(output_contains_text(&idle, "Carve out"));
 
         let empty = Pos2::new(20.0, 20.0);
         run_canvas(&mut app, &context, vec![egui::Event::PointerMoved(empty)]);

@@ -112,10 +112,18 @@ impl Div<f32> for Vec2 {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PolygonWithHoles {
+    pub vertices: Vec<Vec2>,
+    #[serde(default)]
+    pub holes: Vec<Vec<Vec2>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub enum Shape {
     Circle { radius: f32 },
     Box { half_extents: Vec2 },
     Polygon { vertices: Vec<Vec2> },
+    MultiPolygon { polygons: Vec<PolygonWithHoles> },
 }
 
 impl Shape {
@@ -124,6 +132,7 @@ impl Shape {
             Self::Circle { .. } => "Disk",
             Self::Box { .. } => "Box",
             Self::Polygon { .. } => "Polygon",
+            Self::MultiPolygon { .. } => "Multi-polygon",
         }
     }
 
@@ -131,7 +140,7 @@ impl Shape {
         match self {
             Self::Circle { .. } => "●",
             Self::Box { .. } => "■",
-            Self::Polygon { .. } => "▲",
+            Self::Polygon { .. } | Self::MultiPolygon { .. } => "▲",
         }
     }
 
@@ -139,7 +148,7 @@ impl Shape {
         match self {
             Self::Circle { .. } => [90, 210, 255],
             Self::Box { .. } => [255, 145, 100],
-            Self::Polygon { .. } => [190, 150, 255],
+            Self::Polygon { .. } | Self::MultiPolygon { .. } => [190, 150, 255],
         }
     }
 
@@ -152,6 +161,18 @@ impl Shape {
             Self::Box { half_extents } => (Vec2::ZERO - *half_extents, *half_extents),
             Self::Polygon { vertices } => {
                 let mut vertices = vertices.iter().copied();
+                let first = vertices.next().unwrap_or(Vec2::ZERO);
+                vertices.fold((first, first), |(min, max), point| {
+                    (
+                        Vec2::new(min.x.min(point.x), min.y.min(point.y)),
+                        Vec2::new(max.x.max(point.x), max.y.max(point.y)),
+                    )
+                })
+            }
+            Self::MultiPolygon { polygons } => {
+                let mut vertices = polygons
+                    .iter()
+                    .flat_map(|polygon| polygon.vertices.iter().copied());
                 let first = vertices.next().unwrap_or(Vec2::ZERO);
                 vertices.fold((first, first), |(min, max), point| {
                     (
@@ -174,6 +195,23 @@ impl Shape {
             Self::Polygon { vertices } => Self::Polygon {
                 vertices: vertices.iter().map(|point| point.scaled(scale)).collect(),
             },
+            Self::MultiPolygon { polygons } => Self::MultiPolygon {
+                polygons: polygons
+                    .iter()
+                    .map(|polygon| PolygonWithHoles {
+                        vertices: polygon
+                            .vertices
+                            .iter()
+                            .map(|point| point.scaled(scale))
+                            .collect(),
+                        holes: polygon
+                            .holes
+                            .iter()
+                            .map(|hole| hole.iter().map(|point| point.scaled(scale)).collect())
+                            .collect(),
+                    })
+                    .collect(),
+            },
         }
     }
 
@@ -182,6 +220,17 @@ impl Shape {
             Self::Circle { radius } => PI * radius * radius,
             Self::Box { half_extents } => 4.0 * half_extents.x * half_extents.y,
             Self::Polygon { vertices } => signed_area(vertices).abs(),
+            Self::MultiPolygon { polygons } => polygons
+                .iter()
+                .map(|polygon| {
+                    signed_area(&polygon.vertices).abs()
+                        - polygon
+                            .holes
+                            .iter()
+                            .map(|hole| signed_area(hole).abs())
+                            .sum::<f32>()
+                })
+                .sum(),
         }
     }
 
@@ -198,6 +247,27 @@ impl Shape {
             }
             Self::Box { .. } => Err("Box sides must be at least 0.01 m".into()),
             Self::Polygon { vertices } => validate_polygon(vertices),
+            Self::MultiPolygon { polygons } => {
+                if polygons.is_empty() || polygons.len() > 64 {
+                    return Err("A multi-polygon needs between 1 and 64 regions".into());
+                }
+                for polygon in polygons {
+                    validate_polygon(&polygon.vertices)?;
+                    if polygon.holes.len() > 64 {
+                        return Err("A multi-polygon region cannot have more than 64 holes".into());
+                    }
+                    for hole in &polygon.holes {
+                        validate_polygon(hole)?;
+                        if hole
+                            .iter()
+                            .any(|point| !point_in_polygon(&polygon.vertices, *point))
+                        {
+                            return Err("A multi-polygon hole must lie inside its region".into());
+                        }
+                    }
+                }
+                Ok(())
+            }
         }
     }
 
@@ -208,6 +278,13 @@ impl Shape {
                 point.x.abs() <= half_extents.x && point.y.abs() <= half_extents.y
             }
             Self::Polygon { vertices } => point_in_polygon(vertices, point),
+            Self::MultiPolygon { polygons } => polygons.iter().any(|polygon| {
+                point_in_polygon(&polygon.vertices, point)
+                    && !polygon
+                        .holes
+                        .iter()
+                        .any(|hole| point_in_polygon(hole, point))
+            }),
         }
     }
 }
@@ -291,6 +368,11 @@ impl Body {
                 .into_iter(),
             ),
             Shape::Polygon { vertices } => self.world_bounds_for_points(vertices.iter().copied()),
+            Shape::MultiPolygon { polygons } => self.world_bounds_for_points(
+                polygons
+                    .iter()
+                    .flat_map(|polygon| polygon.vertices.iter().copied()),
+            ),
         }
     }
 
@@ -1214,6 +1296,194 @@ pub fn triangulate_polygon(vertices: &[Vec2]) -> Option<Vec<[u32; 3]>> {
     Some(triangles)
 }
 
+pub fn triangulate_polygon_with_holes(
+    polygon: &PolygonWithHoles,
+) -> Option<(Vec<Vec2>, Vec<[u32; 3]>)> {
+    validate_polygon(&polygon.vertices).ok()?;
+    if polygon.holes.is_empty() {
+        return triangulate_polygon(&polygon.vertices)
+            .map(|triangles| (polygon.vertices.clone(), triangles));
+    }
+    for hole in &polygon.holes {
+        validate_polygon(hole).ok()?;
+    }
+
+    use geo::TriangulateEarcut as _;
+
+    let points: Vec<Vec2> = polygon
+        .vertices
+        .iter()
+        .copied()
+        .chain(polygon.holes.iter().flatten().copied())
+        .collect();
+    let coordinates: Vec<geo::Coord<f64>> = points
+        .iter()
+        .map(|point| geo::Coord {
+            x: f64::from(point.x),
+            y: f64::from(point.y),
+        })
+        .collect();
+    let exterior = geo::LineString::from(coordinates[..polygon.vertices.len()].to_vec());
+    let mut first_hole = polygon.vertices.len();
+    let holes = polygon
+        .holes
+        .iter()
+        .map(|hole| {
+            let start = first_hole;
+            first_hole += hole.len();
+            geo::LineString::from(coordinates[start..first_hole].to_vec())
+        })
+        .collect();
+    let triangles = geo::Polygon::new(exterior, holes).earcut_triangles();
+    if triangles.is_empty() {
+        return None;
+    }
+    let index = |coordinate: geo::Coord<f64>| {
+        coordinates
+            .iter()
+            .position(|candidate| *candidate == coordinate)
+            .map(|index| index as u32)
+    };
+    let triangles = triangles
+        .into_iter()
+        .map(|triangle| {
+            Some([
+                index(triangle.v1())?,
+                index(triangle.v2())?,
+                index(triangle.v3())?,
+            ])
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((points, triangles))
+}
+
+fn geo_ring(points: impl IntoIterator<Item = Vec2>) -> geo::LineString<f64> {
+    let mut ring = geo::LineString::from(
+        points
+            .into_iter()
+            .map(|point| geo::Coord {
+                x: f64::from(point.x),
+                y: f64::from(point.y),
+            })
+            .collect::<Vec<_>>(),
+    );
+    ring.close();
+    ring
+}
+
+fn body_geo(body: &Body) -> geo::MultiPolygon<f64> {
+    let polygons = match &body.shape {
+        Shape::Circle { radius } => {
+            let points = (0..48).map(|index| {
+                let angle = index as f32 * std::f32::consts::TAU / 48.0;
+                body.position + Vec2::new(angle.cos(), angle.sin()) * *radius
+            });
+            vec![geo::Polygon::new(geo_ring(points), Vec::new())]
+        }
+        Shape::Box { half_extents } => {
+            let points = [
+                Vec2::new(-half_extents.x, -half_extents.y),
+                Vec2::new(half_extents.x, -half_extents.y),
+                Vec2::new(half_extents.x, half_extents.y),
+                Vec2::new(-half_extents.x, half_extents.y),
+            ]
+            .into_iter()
+            .map(|point| body.world_point(point));
+            vec![geo::Polygon::new(geo_ring(points), Vec::new())]
+        }
+        Shape::Polygon { vertices } => vec![geo::Polygon::new(
+            geo_ring(vertices.iter().map(|point| body.world_point(*point))),
+            Vec::new(),
+        )],
+        Shape::MultiPolygon { polygons } => polygons
+            .iter()
+            .map(|polygon| {
+                geo::Polygon::new(
+                    geo_ring(
+                        polygon
+                            .vertices
+                            .iter()
+                            .map(|point| body.world_point(*point)),
+                    ),
+                    polygon
+                        .holes
+                        .iter()
+                        .map(|hole| geo_ring(hole.iter().map(|point| body.world_point(*point))))
+                        .collect(),
+                )
+            })
+            .collect(),
+    };
+    geo::MultiPolygon(polygons)
+}
+
+fn model_ring(coordinates: &[geo::Coord<f64>], body: &Body) -> Vec<Vec2> {
+    let mut points: Vec<Vec2> = coordinates
+        .iter()
+        .map(|point| body.local_point(Vec2::new(point.x as f32, point.y as f32)))
+        .collect();
+    if points
+        .first()
+        .zip(points.last())
+        .is_some_and(|(first, last)| (*first - *last).length_squared() < 0.000000000001)
+    {
+        points.pop();
+    }
+    points.dedup_by(|a, b| (*a - *b).length_squared() < 0.000000000001);
+    loop {
+        let mut removed = false;
+        for index in 0..points.len() {
+            let a = points[(index + points.len() - 1) % points.len()];
+            let b = points[index];
+            let c = points[(index + 1) % points.len()];
+            if (b - a).cross(c - b).abs() < 0.000001 {
+                points.remove(index);
+                removed = true;
+                break;
+            }
+        }
+        if !removed || points.len() < 3 {
+            break;
+        }
+    }
+    points
+}
+
+pub fn carve_shape(target: &Body, cutter: &Body) -> Option<Shape> {
+    use geo::{BooleanOps as _, Intersects as _};
+
+    let target_geometry = body_geo(target);
+    let cutter_geometry = body_geo(cutter);
+    if !target_geometry.intersects(&cutter_geometry) {
+        return Some(target.shape.clone());
+    }
+    let difference = target_geometry.difference(&cutter_geometry);
+    let polygons: Vec<PolygonWithHoles> = difference
+        .0
+        .into_iter()
+        .filter_map(|polygon| {
+            let (exterior, holes) = polygon.into_inner();
+            let region = PolygonWithHoles {
+                vertices: model_ring(&exterior.0, target),
+                holes: holes
+                    .into_iter()
+                    .map(|hole| model_ring(&hole.0, target))
+                    .filter(|hole| hole.len() >= 3 && signed_area(hole).abs() >= 0.0001)
+                    .collect(),
+            };
+            (region.vertices.len() >= 3 && signed_area(&region.vertices).abs() >= 0.0001)
+                .then_some(region)
+        })
+        .collect();
+    match polygons.as_slice() {
+        [] => None,
+        [polygon] if polygon.holes.is_empty() => Some(Shape::Polygon {
+            vertices: polygon.vertices.clone(),
+        }),
+        _ => Some(Shape::MultiPolygon { polygons }),
+    }
+}
+
 fn point_in_triangle(point: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
     let ab = (b - a).cross(point - a);
     let bc = (c - b).cross(point - b);
@@ -1360,6 +1630,92 @@ mod tests {
         assert_eq!(collision_layer_mask(COLLISION_LAYER_COUNT + 1), 0);
         assert_eq!(collision_layer_mask(1), 1);
         assert_eq!(collision_layer_mask(COLLISION_LAYER_COUNT), 0b1000_0000);
+    }
+
+    #[test]
+    fn carving_a_disk_from_a_box_edge_creates_a_simple_concave_polygon() {
+        let target = Body::new(
+            1,
+            Shape::Box {
+                half_extents: Vec2::new(1.0, 1.0),
+            },
+            Vec2::ZERO,
+        );
+        let cutter = Body::new(2, Shape::Circle { radius: 0.5 }, Vec2::new(0.0, 1.0));
+        let shape = carve_shape(&target, &cutter).unwrap();
+        let Shape::Polygon { .. } = shape else {
+            panic!("edge carving should produce one simple polygon");
+        };
+        shape.validate().unwrap();
+        assert!(shape.area() < target.shape.area());
+        assert!(shape.contains(Vec2::new(-0.8, 0.8)));
+        assert!(!shape.contains(Vec2::new(0.0, 0.9)));
+        assert!(shape.contains(Vec2::ZERO));
+    }
+
+    #[test]
+    fn carving_an_interior_disk_preserves_the_hole() {
+        let target = Body::new(
+            1,
+            Shape::Box {
+                half_extents: Vec2::new(1.0, 1.0),
+            },
+            Vec2::ZERO,
+        );
+        let cutter = Body::new(2, Shape::Circle { radius: 0.5 }, Vec2::ZERO);
+        let shape = carve_shape(&target, &cutter).unwrap();
+        let Shape::MultiPolygon { polygons } = &shape else {
+            panic!("interior carving should preserve a hole");
+        };
+        assert_eq!(polygons.len(), 1);
+        assert_eq!(polygons[0].holes.len(), 1);
+        shape.validate().unwrap();
+        assert!(!shape.contains(Vec2::ZERO));
+        assert!(shape.contains(Vec2::new(0.9, 0.9)));
+        assert!(triangulate_polygon_with_holes(&polygons[0]).is_some());
+        assert!((shape.area() - (4.0 - std::f32::consts::PI * 0.25)).abs() < 0.02);
+    }
+
+    #[test]
+    fn carving_can_create_disconnected_regions_and_delete_fully_covered_shapes() {
+        let target = Body::new(
+            1,
+            Shape::Box {
+                half_extents: Vec2::new(2.0, 1.0),
+            },
+            Vec2::ZERO,
+        );
+        let cutter = Body::new(
+            2,
+            Shape::Box {
+                half_extents: Vec2::new(0.25, 2.0),
+            },
+            Vec2::ZERO,
+        );
+        let shape = carve_shape(&target, &cutter).unwrap();
+        let Shape::MultiPolygon { polygons } = &shape else {
+            panic!("split carving should produce disconnected regions");
+        };
+        assert_eq!(polygons.len(), 2);
+        shape.validate().unwrap();
+        assert!((shape.area() - 7.0).abs() < 0.0001);
+        assert!(!shape.contains(Vec2::ZERO));
+        assert!(shape.contains(Vec2::new(-1.0, 0.0)));
+        assert!(shape.contains(Vec2::new(1.0, 0.0)));
+
+        let covering_cutter = Body::new(
+            3,
+            Shape::Box {
+                half_extents: Vec2::new(3.0, 2.0),
+            },
+            Vec2::ZERO,
+        );
+        assert!(carve_shape(&target, &covering_cutter).is_none());
+        let distant_cutter = Body::new(4, Shape::Circle { radius: 0.5 }, Vec2::new(10.0, 0.0));
+        assert_eq!(
+            carve_shape(&target, &distant_cutter),
+            Some(target.shape.clone())
+        );
     }
 
     fn concave_polygon() -> Vec<Vec2> {

@@ -1001,6 +1001,24 @@ fn collider(body: &Body) -> Option<Collider> {
             let compound = rapier2d::parry::shape::Compound::decompose_trimesh(&mesh)?;
             ColliderBuilder::new(SharedShape::new(compound))
         }
+        Shape::MultiPolygon { polygons } => {
+            let mut points = Vec::new();
+            let mut triangles = Vec::new();
+            for polygon in polygons {
+                let (vertices, region_triangles) =
+                    crate::model::triangulate_polygon_with_holes(polygon)?;
+                let offset = points.len() as u32;
+                points.extend(vertices.iter().copied().map(vector));
+                triangles.extend(
+                    region_triangles
+                        .into_iter()
+                        .map(|[a, b, c]| [a + offset, b + offset, c + offset]),
+                );
+            }
+            let mesh = rapier2d::parry::shape::TriMesh::new(points, triangles).ok()?;
+            let compound = rapier2d::parry::shape::Compound::decompose_trimesh(&mesh)?;
+            ColliderBuilder::new(SharedShape::new(compound))
+        }
     };
     Some(
         builder
@@ -1378,6 +1396,30 @@ mod tests {
         let physics = Physics::new(&scene);
         let mass = physics.rigid_body(1).unwrap().mass();
         assert!((mass - 6.0).abs() < 0.0001, "mass was {mass}");
+    }
+
+    #[test]
+    fn carved_multipolygon_uses_hole_aware_mass_and_collision_parts() {
+        let target = Body::new(
+            1,
+            Shape::Box {
+                half_extents: Vec2::new(1.0, 1.0),
+            },
+            Vec2::ZERO,
+        );
+        let cutter = Body::new(2, Shape::Circle { radius: 0.5 }, Vec2::ZERO);
+        let shape = crate::model::carve_shape(&target, &cutter).unwrap();
+        let mut body = Body::new(1, shape, Vec2::ZERO);
+        body.density = 2.0;
+        let expected_mass = body.shape.area() * body.density;
+        let collider = collider(&body).unwrap();
+        assert!(collider.shape().as_compound().unwrap().shapes().len() > 1);
+
+        let mut scene = Scene::default();
+        scene.bodies.push(body);
+        let physics = Physics::new(&scene);
+        let mass = physics.rigid_body(1).unwrap().mass();
+        assert!((mass - expected_mass).abs() < 0.0001, "mass was {mass}");
     }
 
     #[test]

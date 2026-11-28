@@ -1,7 +1,7 @@
 use crate::camera::Camera;
 use crate::model::{
     Body, DEFAULT_AXLE_MARKER_SIZE, DEFAULT_GLUE_MARKER_SIZE, FluidRegion, JointKind, ObjectId,
-    Scene, Shape, Vec2, triangulate_polygon,
+    PolygonWithHoles, Scene, Shape, Vec2, triangulate_polygon, triangulate_polygon_with_holes,
 };
 use crate::tools::{ResizeHandle, Tool, ToolState};
 use crate::traces::{TraceSession, faded_color};
@@ -888,6 +888,11 @@ fn draw_body(painter: &Painter, viewport: Rect, camera: Camera, body: &Body, sel
         Shape::Polygon { vertices } => {
             draw_polygon(painter, viewport, camera, body, vertices, color, stroke);
         }
+        Shape::MultiPolygon { polygons } => {
+            for polygon in polygons {
+                draw_polygon_with_holes(painter, viewport, camera, body, polygon, color, stroke);
+            }
+        }
     }
 }
 
@@ -915,6 +920,38 @@ fn draw_polygon(
         painter.add(EguiShape::mesh(mesh));
     }
     painter.add(EguiShape::closed_line(points, stroke));
+}
+
+fn draw_polygon_with_holes(
+    painter: &Painter,
+    viewport: Rect,
+    camera: Camera,
+    body: &Body,
+    polygon: &PolygonWithHoles,
+    color: Color32,
+    stroke: Stroke,
+) {
+    if let Some((vertices, triangles)) = triangulate_polygon_with_holes(polygon) {
+        let points: Vec<_> = vertices
+            .iter()
+            .map(|point| camera.world_to_screen(viewport, body.world_point(*point)))
+            .collect();
+        let mut mesh = Mesh::default();
+        for point in &points {
+            mesh.colored_vertex(*point, color);
+        }
+        for [a, b, c] in triangles {
+            mesh.add_triangle(a, b, c);
+        }
+        painter.add(EguiShape::mesh(mesh));
+    }
+    for ring in std::iter::once(&polygon.vertices).chain(polygon.holes.iter()) {
+        let points: Vec<_> = ring
+            .iter()
+            .map(|point| camera.world_to_screen(viewport, body.world_point(*point)))
+            .collect();
+        painter.add(EguiShape::closed_line(points, stroke));
+    }
 }
 
 fn draw_spring(painter: &Painter, a: Pos2, b: Pos2, pixels_per_meter: f32, color: [u8; 4]) {

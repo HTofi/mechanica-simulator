@@ -12,6 +12,7 @@ parallel-liquid = ["salva2d/parallel"]
 [dependencies]
 eframe = "0.37"
 fastrand = "2.5"
+geo = "0.33"
 rapier2d = "0.36"
 rfd = "0.18"
 rayon = "1.12"
