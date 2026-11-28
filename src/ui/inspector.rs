@@ -1,6 +1,7 @@
 use crate::model::{
-    BodyType, FluidRegion, JointKind, MAX_TRACER_DURATION, MAX_TRACER_STROKE_WIDTH,
-    MIN_TRACER_DURATION, MIN_TRACER_STROKE_WIDTH, ObjectId, Scene, Vec2,
+    BodyType, COLLISION_LAYER_COUNT, FluidRegion, JointKind, MAX_TRACER_DURATION,
+    MAX_TRACER_STROKE_WIDTH, MIN_TRACER_DURATION, MIN_TRACER_STROKE_WIDTH, ObjectId, Scene, Vec2,
+    collision_layer_mask,
 };
 use eframe::egui::{Color32, ComboBox, DragValue, Grid, RichText, Ui};
 
@@ -272,6 +273,49 @@ pub fn show(
                             .range(0.0..=1.0),
                     )
                     .changed();
+                ui.end_row();
+                ui.label("Collision layer");
+                ComboBox::from_id_salt("collision_layer")
+                    .selected_text(format!("Layer {}", body.collision_layer))
+                    .show_ui(ui, |ui| {
+                        for layer in 1..=COLLISION_LAYER_COUNT {
+                            result.changed |= ui
+                                .selectable_value(
+                                    &mut body.collision_layer,
+                                    layer,
+                                    format!("Layer {layer}"),
+                                )
+                                .changed();
+                        }
+                    });
+                ui.end_row();
+                ui.label("Collides with");
+                ui.vertical(|ui| {
+                    for first_layer in [1, 5] {
+                        ui.horizontal(|ui| {
+                            for layer in first_layer..=first_layer + 3 {
+                                let bit = collision_layer_mask(layer);
+                                let mut enabled = body.collision_mask & bit != 0;
+                                if ui
+                                    .checkbox(&mut enabled, layer.to_string())
+                                    .on_hover_text(format!("Layer {layer}"))
+                                    .changed()
+                                {
+                                    body.collision_mask = if enabled {
+                                        body.collision_mask | bit
+                                    } else {
+                                        body.collision_mask & !bit
+                                    };
+                                    result.changed = true;
+                                }
+                            }
+                        });
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "Select the layers this body collides with. Both bodies must allow each other's layer. Applies to rigid bodies; liquid interactions are unchanged.",
+                );
                 ui.end_row();
                 ui.label("Color");
                 result.changed |= ui

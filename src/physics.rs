@@ -1,4 +1,6 @@
-use crate::model::{Body, BodyType, FluidParticle, JointKind, ObjectId, Scene, Shape, Vec2};
+use crate::model::{
+    Body, BodyType, FluidParticle, JointKind, ObjectId, Scene, Shape, Vec2, collision_layer_mask,
+};
 use rapier2d::prelude::*;
 use salva2d::TimestepManager;
 use salva2d::geometry::ParticlesContacts;
@@ -1005,6 +1007,11 @@ fn collider(body: &Body) -> Option<Collider> {
             .density(body.density)
             .friction(body.friction)
             .restitution(body.restitution)
+            .collision_groups(InteractionGroups::new(
+                Group::from(u32::from(collision_layer_mask(body.collision_layer))),
+                Group::from(u32::from(body.collision_mask)),
+                InteractionTestMode::And,
+            ))
             .build(),
     )
 }
@@ -1061,6 +1068,75 @@ fn shortest_angle(a: f32, b: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::model::Joint;
+
+    fn contact_exists(physics: &Physics, first: ObjectId, second: ObjectId) -> bool {
+        physics
+            .world
+            .contact_pair(physics.colliders[&first], physics.colliders[&second])
+            .is_some_and(|pair| pair.has_any_active_contact())
+    }
+
+    #[test]
+    fn collision_masks_require_both_bodies_to_allow_each_other() {
+        let mut scene = Scene {
+            gravity: Vec2::ZERO,
+            ..Scene::default()
+        };
+        let mut first = Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO);
+        first.collision_layer = 1;
+        first.collision_mask = collision_layer_mask(2);
+        let mut second = Body::new(2, Shape::Circle { radius: 0.5 }, Vec2::new(0.5, 0.0));
+        second.collision_layer = 2;
+        second.collision_mask = collision_layer_mask(2);
+        scene.bodies = vec![first, second];
+
+        let mut physics = Physics::new(&scene);
+        physics.step(&mut scene, None);
+        assert!(!contact_exists(&physics, 1, 2));
+
+        scene.bodies[1].collision_mask = collision_layer_mask(1);
+        physics.rebuild(&scene);
+        physics.step(&mut scene, None);
+        assert!(contact_exists(&physics, 1, 2));
+    }
+
+    #[test]
+    fn axle_contact_suppression_is_not_transitive_with_collision_layers() {
+        let mut scene = Scene {
+            gravity: Vec2::ZERO,
+            ..Scene::default()
+        };
+        for (id, x) in [(1, 0.0), (2, 0.4), (3, 0.8)] {
+            scene.bodies.push(Body::new(
+                id,
+                Shape::Circle { radius: 0.5 },
+                Vec2::new(x, 0.0),
+            ));
+        }
+        for (id, body_a, body_b) in [(4, 1, 2), (5, 2, 3)] {
+            scene.joints.push(Joint {
+                id,
+                body_a: Some(body_a),
+                body_b: Some(body_b),
+                anchor_a: Vec2::ZERO,
+                anchor_b: Vec2::ZERO,
+                kind: JointKind::Revolute {
+                    motor_enabled: false,
+                    motor_speed: 0.0,
+                    motor_torque: 0.0,
+                },
+                color: [0, 145, 155, 255],
+                glue_marker_size: None,
+                axle_marker_size: None,
+            });
+        }
+
+        let mut physics = Physics::new(&scene);
+        physics.step(&mut scene, None);
+        assert!(!contact_exists(&physics, 1, 2));
+        assert!(!contact_exists(&physics, 2, 3));
+        assert!(contact_exists(&physics, 1, 3));
+    }
 
     #[test]
     fn falling_body_moves_under_gravity() {

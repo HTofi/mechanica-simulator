@@ -4,6 +4,25 @@ use std::ops::{Add, AddAssign, Div, Mul, Sub, SubAssign};
 
 pub type ObjectId = u64;
 pub const SCENE_VERSION: u32 = 1;
+pub const COLLISION_LAYER_COUNT: u8 = 8;
+pub const DEFAULT_COLLISION_LAYER: u8 = 1;
+pub const DEFAULT_COLLISION_MASK: u8 = u8::MAX;
+
+fn default_collision_layer() -> u8 {
+    DEFAULT_COLLISION_LAYER
+}
+
+fn default_collision_mask() -> u8 {
+    DEFAULT_COLLISION_MASK
+}
+
+pub const fn collision_layer_mask(layer: u8) -> u8 {
+    if layer >= 1 && layer <= COLLISION_LAYER_COUNT {
+        1 << (layer - 1)
+    } else {
+        0
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Vec2 {
@@ -214,6 +233,10 @@ pub struct Body {
     pub restitution: f32,
     pub color: [u8; 4],
     pub ccd: bool,
+    #[serde(default = "default_collision_layer")]
+    pub collision_layer: u8,
+    #[serde(default = "default_collision_mask")]
+    pub collision_mask: u8,
     #[serde(default)]
     pub attraction: bool,
 }
@@ -234,6 +257,8 @@ impl Body {
             restitution: 0.1,
             color: [83, 156, 214, 255],
             ccd: false,
+            collision_layer: DEFAULT_COLLISION_LAYER,
+            collision_mask: DEFAULT_COLLISION_MASK,
             attraction: false,
         }
     }
@@ -308,6 +333,12 @@ impl Body {
         }
         if !self.density.is_finite() || self.density <= 0.0 {
             return Err(format!("{} must have positive density", self.name));
+        }
+        if !(1..=COLLISION_LAYER_COUNT).contains(&self.collision_layer) {
+            return Err(format!(
+                "{} has an invalid collision layer (expected 1–{COLLISION_LAYER_COUNT})",
+                self.name
+            ));
         }
         if !self.friction.is_finite()
             || self.friction < 0.0
@@ -1306,6 +1337,31 @@ mod tests {
         assert_eq!(body.mass(), 0.0);
     }
 
+    #[test]
+    fn collision_settings_default_for_legacy_bodies_and_validate() {
+        let body = Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO);
+        assert_eq!(body.collision_layer, DEFAULT_COLLISION_LAYER);
+        assert_eq!(body.collision_mask, DEFAULT_COLLISION_MASK);
+
+        let mut value = serde_json::to_value(&body).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("collision_layer");
+        object.remove("collision_mask");
+        let legacy: Body = serde_json::from_value(value).unwrap();
+        assert_eq!(legacy.collision_layer, DEFAULT_COLLISION_LAYER);
+        assert_eq!(legacy.collision_mask, DEFAULT_COLLISION_MASK);
+
+        let mut invalid = body;
+        invalid.collision_layer = 0;
+        assert!(invalid.validate().is_err());
+        invalid.collision_layer = COLLISION_LAYER_COUNT + 1;
+        assert!(invalid.validate().is_err());
+        assert_eq!(collision_layer_mask(0), 0);
+        assert_eq!(collision_layer_mask(COLLISION_LAYER_COUNT + 1), 0);
+        assert_eq!(collision_layer_mask(1), 1);
+        assert_eq!(collision_layer_mask(COLLISION_LAYER_COUNT), 0b1000_0000);
+    }
+
     fn concave_polygon() -> Vec<Vec2> {
         vec![
             Vec2::new(0.0, 0.0),
@@ -1540,6 +1596,8 @@ mod tests {
         first.restitution = 0.65;
         first.color = [12, 34, 56, 78];
         first.ccd = true;
+        first.collision_layer = 4;
+        first.collision_mask = 0b0101_1010;
         let external = Body::new(7, Shape::Circle { radius: 0.75 }, Vec2::new(8.0, 9.0));
         let mut second = Body::new(
             4,

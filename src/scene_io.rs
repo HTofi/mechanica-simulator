@@ -252,6 +252,8 @@ mod tests {
             Vec2::new(2.0, 3.0),
         ));
         scene.bodies[0].attraction = true;
+        scene.bodies[0].collision_layer = 4;
+        scene.bodies[0].collision_mask = 0b0101_1010;
         scene.joints.push(Joint {
             id: 8,
             body_a: None,
