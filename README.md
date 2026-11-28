@@ -53,6 +53,7 @@ Mechanica is intended for interactive education and exploration, not engineering
 - **Spring and constraint accuracy is configuration-dependent.** Springs use custom forces, and spring-connected bodies default to one Rapier solver iteration per physics substep to avoid injecting energy. Bodies in contact- or joint-connected islands can receive more iterations, so results can vary between configurations. Increasing physics substeps generally improves spring stability.
 - **Carved curves are polygonal.** Disks used in carving operations are approximated with 128 segments. Uncarved disks retain their exact circular collision shape.
 - **Liquids are particle approximations.** Liquid behavior is not a computational-fluid-dynamics solution. Small or light rigid bodies can receive strong impulses from liquid particles, and the visible liquid boundary has a small kernel-related offset from solid surfaces. Liquid regions are rectangular.
+- **Attraction acts at centers of mass.** Pairwise gravitational forces are applied at object centers of mass rather than independently at each point in an object, so the model does not simulate tidal forces or gravity gradients across an object's shape.
 - **Attraction is sandbox-scaled.** The configurable attraction constant is intended for demonstrations and is not the real-world gravitational constant.
 
 These limitations are most noticeable when pushing the numerical settings or creating extreme scale, mass, or speed ratios. Ordinary classroom scenes are the primary target.
