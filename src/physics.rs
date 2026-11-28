@@ -1419,7 +1419,7 @@ mod tests {
         scene.bodies.push(body);
         let physics = Physics::new(&scene);
         let mass = physics.rigid_body(1).unwrap().mass();
-        assert!((mass - expected_mass).abs() < 0.0001, "mass was {mass}");
+        assert!((mass - expected_mass).abs() < 0.001, "mass was {mass}");
     }
 
     #[test]

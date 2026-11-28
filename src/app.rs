@@ -603,7 +603,7 @@ impl SandboxApp {
 
         let affected: Vec<_> = replacements.iter().map(|(id, _)| *id).collect();
         let carved_count = affected.len();
-        let mut removed = std::collections::HashSet::from([cutter_id]);
+        let mut removed = std::collections::HashSet::new();
         self.record_edit();
         for (id, shape) in replacements {
             if let Some(shape) = shape {
@@ -634,9 +634,9 @@ impl SandboxApp {
             self.clock.simulation_time,
         );
         self.status = if carved_count == 1 {
-            "Carved 1 body and removed the cutter".into()
+            "Carved 1 body; cutter preserved".into()
         } else {
-            format!("Carved {carved_count} bodies and removed the cutter")
+            format!("Carved {carved_count} bodies; cutter preserved")
         };
     }
 
@@ -1375,7 +1375,7 @@ impl SandboxApp {
                     && ui
                         .button("Carve out")
                         .on_hover_text(
-                            "Subtract this body from every overlapping body, then remove the cutter",
+                            "Subtract this body from every overlapping body and preserve the cutter",
                         )
                         .clicked()
                 {
@@ -2684,7 +2684,7 @@ mod tests {
     }
 
     #[test]
-    fn carve_removes_cutter_and_supports_undo_and_no_overlap() {
+    fn carve_preserves_cutter_and_supports_undo_and_no_overlap() {
         let target = Body::new(
             1,
             Shape::Box {
@@ -2697,7 +2697,7 @@ mod tests {
         app.selected = vec![2];
         app.carve_selected();
 
-        assert!(app.scene.body(2).is_none());
+        assert!(app.scene.body(2).is_some());
         assert!(matches!(
             app.scene.body(1).unwrap().shape,
             Shape::Polygon { .. }
@@ -2713,7 +2713,7 @@ mod tests {
             Shape::Box { .. }
         ));
         app.redo();
-        assert!(app.scene.body(2).is_none());
+        assert!(app.scene.body(2).is_some());
         assert!(matches!(
             app.scene.body(1).unwrap().shape,
             Shape::Polygon { .. }

@@ -1371,11 +1371,13 @@ fn geo_ring(points: impl IntoIterator<Item = Vec2>) -> geo::LineString<f64> {
     ring
 }
 
+const CARVE_CIRCLE_SEGMENTS: usize = 128;
+
 fn body_geo(body: &Body) -> geo::MultiPolygon<f64> {
     let polygons = match &body.shape {
         Shape::Circle { radius } => {
-            let points = (0..48).map(|index| {
-                let angle = index as f32 * std::f32::consts::TAU / 48.0;
+            let points = (0..CARVE_CIRCLE_SEGMENTS).map(|index| {
+                let angle = index as f32 * std::f32::consts::TAU / CARVE_CIRCLE_SEGMENTS as f32;
                 body.position + Vec2::new(angle.cos(), angle.sin()) * *radius
             });
             vec![geo::Polygon::new(geo_ring(points), Vec::new())]
@@ -1533,8 +1535,8 @@ fn segments_intersect(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> bool {
 }
 
 pub fn validate_polygon(vertices: &[Vec2]) -> Result<(), String> {
-    if vertices.len() < 3 || vertices.len() > 64 {
-        return Err("A polygon needs between 3 and 64 vertices".into());
+    if vertices.len() < 3 || vertices.len() > 256 {
+        return Err("A polygon needs between 3 and 256 vertices".into());
     }
     if vertices.iter().any(|point| !point.is_finite()) {
         return Err("Polygon vertices must be finite".into());
@@ -1643,9 +1645,10 @@ mod tests {
         );
         let cutter = Body::new(2, Shape::Circle { radius: 0.5 }, Vec2::new(0.0, 1.0));
         let shape = carve_shape(&target, &cutter).unwrap();
-        let Shape::Polygon { .. } = shape else {
+        let Shape::Polygon { ref vertices } = shape else {
             panic!("edge carving should produce one simple polygon");
         };
+        assert!(vertices.len() > 64);
         shape.validate().unwrap();
         assert!(shape.area() < target.shape.area());
         assert!(shape.contains(Vec2::new(-0.8, 0.8)));
