@@ -23,6 +23,7 @@ Deferred: nonrectangular liquid regions, emitters, liquid duplication/resizing a
 
 ## Source map
 
+- `README.md`: user introduction, AppImage installation, features, recovery, and physics/platform limitations
 - `src/main.rs`: native entry point
 - `src/app.rs`: application state, interaction dispatch, simulation lifecycle
 - `src/model.rs`: bodies, shapes, joints, tracers, fluid regions/particles, scene validation
@@ -101,6 +102,7 @@ Verify the complete workflow: create every shape, play/pause/step/reset, edit af
 - [x] Boolean carving with cutter preservation, concave/hole/disconnected results, hole-aware physics/rendering, and undo/save/mass regressions.
 - [x] One-step forward/backward z-order controls with edge handling and undo/history coverage.
 - [x] Direct window close with a final recovery snapshot and no quit confirmation.
+- [x] User-facing README with AppImage installation, features, recovery, and physics/platform limitations.
 
 ## Current implementation notes
 
@@ -130,7 +132,7 @@ Axle and Glue use one-click creation through `create_joint_at`: the topmost clic
 
 The Body inspector exposes an Attraction / Newtonian gravity checkbox with pairwise-force and no-doubling help. The Scene inspector owns global Attraction G (sandbox-scaled, not real-world G) and the liquid particle radius editor. Radius editing there updates the persisted preferred default used for new scenes, and history continues to preserve it with other Settings-owned values; opening/recovering a scene retains its serialized radius. The radius slider no longer appears in Settings, while Reset physics defaults still resets it to 0.08 m. Scene G participates in Inspector history like other simulation-scene properties.
 
-All bodies use Rapier's standard contact settings and collision dominance; no small-scale length, solver, or dominance overrides remain. Small-object overlap under large relative-mass loads is a known, currently accepted limitation. Low-height bounces also lose energy despite restitution 1: a 5 cm circle dropped from 20 cm progressively settles, while a 2 m drop remains stable. Rapier 0.36.1 has no restitution-velocity threshold, and measured incoming/outgoing impact speeds are equal; the error involves fixed-step/contact-position behavior and also affects other restitution values. The restitution-specific correction added in `419ee09` was reverted in `bf06c9e` because it masked rather than solved the general problem; a general midpoint experiment was also rejected for causing energy gain. No old bounce workaround is retained.
+All bodies use Rapier's standard contact settings and collision dominance; no small-scale length, solver, or dominance overrides remain. Small-object overlap under large relative-mass loads is a known, currently accepted limitation. Vertical collisions under gravity can lose energy despite restitution 1 at all amplitudes, not only in low-height bounces. Increasing solver iterations and physics substeps reduces but may not eliminate the effect. Rapier 0.36.1 has no restitution-velocity threshold, and measured incoming/outgoing impact speeds are equal; the error involves fixed-step/contact-position behavior and also affects other restitution values. The restitution-specific correction added in `419ee09` was reverted in `bf06c9e` because it masked rather than solved the general problem; a general midpoint experiment was also rejected for causing energy gain. No old bounce workaround is retained.
 
 Rapier 0.36.1's ordinary rigid-body end-of-step restitution pass originally made only one sequential update per contact point. In a symmetric two-corner box collision this produced spurious angular velocities of ±0.725 rad/s and horizontal rebound speeds of ±0.893 m/s instead of ±1 m/s, independent of solver counts up to 64×16. The vendored Rapier patch performs four restitution relaxation iterations over the same manifold, allowing coupled contact points to converge without shape-, mass-, or position-specific corrections. The recovered boxes then rebound at essentially ±1 m/s with angular velocities around ±0.0006 rad/s including their tiny original rotations, or ±0.000025 rad/s when exactly aligned. `aligned_elastic_boxes_rebound_without_spurious_spin` covers this behavior. This patch is separate from the previously rejected corrective-speed, midpoint, and contact-dominance experiments; do not restore those experiments.
 
