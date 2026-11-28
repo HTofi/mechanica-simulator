@@ -77,4 +77,4 @@ Mechanica writes recovery data every five seconds while unsaved changes exist an
 
 ## License
 
-Mechanica is free and open-source software, licensed under the GNU General Public License, version 2 or (at your option) any later version. See [LICENSE](LICENSE) for the full text.
+Mechanica is free and open-source software, licensed under the GNU General Public License, version 2 or (at your option) any later version. See [LICENSE](LICENSE) for the full text. Notices for bundled third-party dependencies are included in [THIRD_PARTY_NOTICES.html](THIRD_PARTY_NOTICES.html) and in the AppImage.
