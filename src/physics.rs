@@ -837,14 +837,27 @@ impl Physics {
         Some(vec2(body.position().transform_point(vector(local_anchor))))
     }
 
-    pub fn freeze_body(&mut self, id: ObjectId) {
+    pub fn freeze_linear_body(&mut self, id: ObjectId) {
         let Some(handle) = self.handles.get(&id).copied() else {
             return;
         };
         if let Some(body) = self.world.bodies.get_mut(handle) {
             body.set_linvel(Vector::ZERO, true);
+        }
+    }
+
+    pub fn freeze_angular_body(&mut self, id: ObjectId) {
+        let Some(handle) = self.handles.get(&id).copied() else {
+            return;
+        };
+        if let Some(body) = self.world.bodies.get_mut(handle) {
             body.set_angvel(0.0, true);
         }
+    }
+
+    pub fn freeze_body(&mut self, id: ObjectId) {
+        self.freeze_linear_body(id);
+        self.freeze_angular_body(id);
     }
 
     fn handle_or_background(&self, id: Option<ObjectId>) -> Option<RigidBodyHandle> {
@@ -1335,6 +1348,40 @@ mod tests {
         assert_eq!(scene.bodies[0].rotation, 0.0);
         assert_eq!(scene.bodies[0].linear_velocity, Vec2::ZERO);
         assert_eq!(scene.bodies[0].angular_velocity, 0.0);
+    }
+
+    #[test]
+    fn component_freezes_preserve_the_other_velocity() {
+        let mut scene = Scene {
+            gravity: Vec2::ZERO,
+            ..Scene::default()
+        };
+        let mut body = Body::new(1, Shape::Circle { radius: 0.5 }, Vec2::ZERO);
+        body.linear_velocity = Vec2::new(2.0, -1.0);
+        body.angular_velocity = 3.0;
+        scene.bodies.push(body);
+        let mut physics = Physics::new(&scene);
+
+        physics.freeze_linear_body(1);
+        assert_eq!(physics.rigid_body(1).unwrap().linvel(), Vector::ZERO);
+        assert_eq!(physics.rigid_body(1).unwrap().angvel(), 3.0);
+
+        physics
+            .world
+            .bodies
+            .get_mut(physics.handles[&1])
+            .unwrap()
+            .set_linvel(Vector::new(2.0, -1.0), false);
+        physics.freeze_angular_body(1);
+        assert_eq!(
+            vec2(physics.rigid_body(1).unwrap().linvel()),
+            Vec2::new(2.0, -1.0)
+        );
+        assert_eq!(physics.rigid_body(1).unwrap().angvel(), 0.0);
+
+        physics.freeze_body(1);
+        assert_eq!(physics.rigid_body(1).unwrap().linvel(), Vector::ZERO);
+        assert_eq!(physics.rigid_body(1).unwrap().angvel(), 0.0);
     }
 
     #[test]

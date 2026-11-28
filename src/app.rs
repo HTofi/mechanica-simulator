@@ -1244,7 +1244,8 @@ impl SandboxApp {
                 || result.delete_joint.is_some()
                 || result.delete_tracer.is_some()
                 || result.delete_fluid.is_some()
-                || result.freeze_body.is_some();
+                || result.freeze_linear_velocity.is_some()
+                || result.freeze_angular_velocity.is_some();
             if edit_occurred {
                 let particle_radius_changed =
                     previous.fluid_particle_radius != self.scene.fluid_particle_radius;
@@ -1276,12 +1277,17 @@ impl SandboxApp {
                     self.scene.fluids.retain(|fluid| fluid.id != id);
                     self.selected.retain(|selected| *selected != id);
                 }
-                if let Some(id) = result.freeze_body {
+                if let Some(id) = result.freeze_linear_velocity {
                     if let Some(body) = self.scene.body_mut(id) {
                         body.linear_velocity = Vec2::ZERO;
+                    }
+                    self.physics.freeze_linear_body(id);
+                }
+                if let Some(id) = result.freeze_angular_velocity {
+                    if let Some(body) = self.scene.body_mut(id) {
                         body.angular_velocity = 0.0;
                     }
-                    self.physics.freeze_body(id);
+                    self.physics.freeze_angular_body(id);
                 }
                 if let Some((id, scale, fixed)) = result.resize_body
                     && let Err(error) = self.scene.resize_body(id, scale, fixed)

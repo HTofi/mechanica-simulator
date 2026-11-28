@@ -12,7 +12,8 @@ pub struct InspectorResult {
     pub delete_tracer: Option<ObjectId>,
     pub delete_fluid: Option<ObjectId>,
     pub clear_trace: Option<ObjectId>,
-    pub freeze_body: Option<ObjectId>,
+    pub freeze_linear_velocity: Option<ObjectId>,
+    pub freeze_angular_velocity: Option<ObjectId>,
     pub plot_body: Option<ObjectId>,
     pub resize_body: Option<(ObjectId, Vec2, Vec2)>,
 }
@@ -153,7 +154,7 @@ pub fn show(
                 ui.end_row();
                 ui.label("");
                 if ui.button("Freeze").clicked() {
-                    result.freeze_body = Some(body.id);
+                    result.freeze_linear_velocity = Some(body.id);
                 }
                 ui.end_row();
                 ui.label("Angular velocity");
@@ -168,7 +169,7 @@ pub fn show(
                 ui.end_row();
                 ui.label("");
                 if ui.button("Freeze").clicked() {
-                    result.freeze_body = Some(body.id);
+                    result.freeze_angular_velocity = Some(body.id);
                 }
                 ui.end_row();
                 match &body.shape {
