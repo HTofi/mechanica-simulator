@@ -1,0 +1,73 @@
+name: Build AppImage
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload_release:
+        description: Upload the AppImage to release v0.1.0 and update its checksum
+        required: true
+        type: boolean
+        default: true
+  push:
+    branches: [master]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: appimage-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            binutils build-essential curl git libfuse2 libssl-dev libwayland-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev \
+            pkg-config
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Build AppImage
+        run: packaging/build-appimage.sh
+
+      - name: Verify AppImage benchmark
+        run: ./target/release/Mechanica-x86_64.AppImage --benchmark
+
+      - name: Check maximum glibc requirement
+        run: |
+          version="$(objdump -T target/release/mechanica | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1)"
+          echo "Maximum required version: $version"
+          dpkg --compare-versions "$version" le "GLIBC_2.39"
+
+      - name: Store AppImage as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mechanica-x86_64.AppImage
+          path: target/release/Mechanica-x86_64.AppImage
+          if-no-files-found: error
+
+      - name: Upload AppImage to v0.1.0 release
+        if: github.event_name == 'workflow_dispatch' && inputs.upload_release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v0.1.0 target/release/Mechanica-x86_64.AppImage --clobber
+          hash="$(sha256sum target/release/Mechanica-x86_64.AppImage | cut -d' ' -f1)"
+          notes="$(gh release view v0.1.0 --json body --jq .body)"
+          updated="$(printf '%s\n' "$notes" | sed -E "s/glibc 2\\.44 or newer/glibc 2.39 or newer/; s/[0-9a-f]{64}/$hash/g")"
+          gh release edit v0.1.0 --notes "$updated"

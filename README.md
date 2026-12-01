@@ -41,7 +41,7 @@ You can also make the file executable through your file manager's permissions di
 
 The AppImage contains the application, desktop entry, and official icons. Moving or renaming the AppImage does not prevent it from running. No administrator privileges are required.
 
-**System requirements:** x86_64 Linux with a working OpenGL or Vulkan graphics stack. Wayland is the primary supported backend; X11 remains available as a fallback. The current development AppImage is built against glibc 2.44, so older distributions may need to build Mechanica from source instead.
+**System requirements:** x86_64 Linux with a working OpenGL or Vulkan graphics stack. Wayland is the primary supported backend; X11 remains available as a fallback. The release AppImage is built on Ubuntu 24.04 and requires glibc 2.39 or newer, so older distributions may need to build Mechanica from source instead.
 
 ## Physics accuracy and limitations
 
