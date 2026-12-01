@@ -43,9 +43,9 @@ You can also make the file executable through your file manager's permissions di
 
 ### Optional: integrate with Gear Lever
 
-For an application-menu launcher and icon, install **Gear Lever** from your distribution's package manager. On Manjaro, Gear Lever is available in the official repositories. Open the AppImage with Gear Lever and follow its integration steps.
+For an application-menu launcher and icon, install **Gear Lever** from your distribution's repositories if it is available there, or from Flathub. Open the AppImage with Gear Lever and follow its integration steps.
 
-On other distributions with Flatpak and Flathub configured, you can install it with:
+To install Gear Lever from Flathub:
 
 ```sh
 flatpak install flathub it.mijorus.gearlever
@@ -90,4 +90,4 @@ Mechanica writes recovery data every five seconds while unsaved changes exist an
 
 ## License
 
-Mechanica is free and open-source software, licensed under the GNU General Public License, version 2 or (at your option) any later version. See [LICENSE](LICENSE) for the full text. Notices for bundled third-party dependencies are included in [THIRD_PARTY_NOTICES.html](THIRD_PARTY_NOTICES.html) and in the AppImage.
+Mechanica is free and open-source software, licensed under the GNU General Public License, version 2 or (at your option) any later version. See [LICENSE](LICENSE) for the full text. Notices for bundled third-party dependencies are included in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and in the AppImage.

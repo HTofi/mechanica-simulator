@@ -45,8 +45,8 @@ mkdir -p "$appdir/usr/share/icons"
 cp -a "$root_dir/packaging/icons/hicolor" "$appdir/usr/share/icons/"
 install -Dm644 "$root_dir/LICENSE" "$appdir/usr/share/licenses/mechanica/LICENSE"
 install -Dm644 \
-    "$root_dir/THIRD_PARTY_NOTICES.html" \
-    "$appdir/usr/share/licenses/mechanica/THIRD_PARTY_NOTICES.html"
+    "$root_dir/THIRD_PARTY_NOTICES.md" \
+    "$appdir/usr/share/licenses/mechanica/THIRD_PARTY_NOTICES.md"
 install -Dm644 \
     "$root_dir/packaging/io.github.htofi.mechanica.appdata.xml" \
     "$appdir/usr/share/metainfo/io.github.htofi.mechanica.appdata.xml"
