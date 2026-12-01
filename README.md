@@ -1,8 +1,10 @@
+[![Build AppImage](https://github.com/HTofi/mechanica-simulator/actions/workflows/build-appimage.yml/badge.svg)](https://github.com/HTofi/mechanica-simulator/actions/workflows/build-appimage.yml)
+
 <img src="logo/Mechanica_Logo.png" alt="Mechanica logo" width="128">
 
 # Mechanica
 
-Mechanica is an interactive 2D physics sandbox for Linux, designed for classroom demonstrations, experiments, and play. Create a scene, press Play, and immediately manipulate the objects to explore how they respond.
+Mechanica is an interactive 2D physics sandbox for Linux, inspired by Algodoo's interactive physics workflow and designed for classroom demonstrations, experiments, and play. Create a scene, press Play, and immediately manipulate the objects to explore how they respond.
 
 Mechanica is written in Rust and uses **egui/eframe** for the native interface, **Rapier** for rigid-body physics, **Salva** for particle liquids, and **geo** for Boolean geometry.
 
@@ -38,6 +40,16 @@ Mechanica does not require installation or desktop registration. The AppImage ca
    ```
 
 You can also make the file executable through your file manager's permissions dialog and then double-click it.
+
+### Optional: integrate with Gear Lever
+
+For an application-menu launcher and icon, install **Gear Lever** from your distribution's package manager. On Manjaro, Gear Lever is available in the official repositories. Open the AppImage with Gear Lever and follow its integration steps.
+
+On other distributions with Flatpak and Flathub configured, you can install it with:
+
+```sh
+flatpak install flathub it.mijorus.gearlever
+```
 
 The AppImage contains the application, desktop entry, and official icons. Moving or renaming the AppImage does not prevent it from running. No administrator privileges are required.
 
