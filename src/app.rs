@@ -2198,15 +2198,15 @@ impl SandboxApp {
                         .changed();
                 });
                 if ui.button("Reset physics defaults").clicked() {
-                    self.scene.solver_iterations = 8;
-                    self.scene.substeps = 8;
+                    self.scene.solver_iterations = 3;
+                    self.scene.substeps = 3;
                     self.scene.length_unit = 1.0;
                     self.scene.num_internal_pgs_iterations = 1;
                     self.scene.num_internal_stabilization_iterations = 1;
                     self.scene.max_ccd_substeps = 1;
                     self.scene.normalized_prediction_distance = 0.0;
                     self.scene.normalized_allowed_linear_error = 0.0001;
-                    self.scene.fluid_particle_radius = 0.08;
+                    self.scene.fluid_particle_radius = 0.04;
                     self.scene.fluid_boundary_force_coefficient = 1.0;
                     self.scene.fluid_min_pressure_iterations = 1;
                     self.scene.fluid_max_pressure_iterations = 50;
@@ -2626,7 +2626,7 @@ mod tests {
             show_grid: false,
             snap: false,
             show_inspector: true,
-            inspector_width: 372.92578,
+            inspector_width: 383.91797,
             inspector_drag_edit: false,
             font_size: 20.0,
             font_size_draft: 20.0,
@@ -2996,6 +2996,7 @@ mod tests {
             },
         ];
         app.scene.fluids.push(region);
+        app.scene.fluid_particle_radius = 0.08;
         app.physics.rebuild(&app.scene);
         let context = egui::Context::default();
 

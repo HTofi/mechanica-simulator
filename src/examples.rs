@@ -198,8 +198,16 @@ pub fn fluid_stress() -> Scene {
 pub fn fluid_ground() -> Scene {
     let mut scene = blank();
     scene.name = "Liquid Ground".into();
-    let mut fluid =
-        FluidRegion::from_rect(scene.next_id(), Vec2::new(-2.0, 0.5), Vec2::new(2.0, 2.5)).unwrap();
+    scene.solver_iterations = 8;
+    scene.substeps = 8;
+    scene.fluid_particle_radius = 0.08;
+    let mut fluid = FluidRegion::from_rect_with_radius(
+        scene.next_id(),
+        Vec2::new(-2.0, 0.5),
+        Vec2::new(2.0, 2.5),
+        scene.fluid_particle_radius,
+    )
+    .unwrap();
     fluid.name = "Water".into();
     scene.fluids.push(fluid);
     scene
@@ -213,6 +221,9 @@ pub(crate) fn fluid_tank_scene(
     dynamic_count: usize,
 ) -> Scene {
     let mut scene = named(name);
+    scene.solver_iterations = 8;
+    scene.substeps = 8;
+    scene.fluid_particle_radius = 0.08;
     let mut bottom = Body::new(
         scene.next_id(),
         Shape::Box {
@@ -257,10 +268,11 @@ pub(crate) fn fluid_tank_scene(
         };
         scene.bodies.push(body);
     }
-    let mut fluid = FluidRegion::from_rect(
+    let mut fluid = FluidRegion::from_rect_with_radius(
         scene.next_id(),
         Vec2::new(-width * 0.5 + 0.4, 0.5),
         Vec2::new(width * 0.5 - 0.4, fluid_top),
+        scene.fluid_particle_radius,
     )
     .unwrap();
     fluid.name = "Water".into();

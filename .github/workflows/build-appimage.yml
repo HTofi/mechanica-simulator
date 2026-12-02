@@ -4,10 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       upload_release:
-        description: Upload the AppImage to release v0.1.0 and update its checksum
+        description: Upload the AppImage and update the selected release's checksum
         required: true
         type: boolean
         default: true
+      release_tag:
+        description: Existing GitHub release tag to update
+        required: true
+        type: string
+        default: v0.1.1
   push:
     branches: [master]
 
@@ -61,13 +66,13 @@ jobs:
           path: target/release/Mechanica-x86_64.AppImage
           if-no-files-found: error
 
-      - name: Upload AppImage to v0.1.0 release
+      - name: Upload AppImage to selected release
         if: github.event_name == 'workflow_dispatch' && inputs.upload_release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload v0.1.0 target/release/Mechanica-x86_64.AppImage --clobber
+          gh release upload "${{ inputs.release_tag }}" target/release/Mechanica-x86_64.AppImage --clobber
           hash="$(sha256sum target/release/Mechanica-x86_64.AppImage | cut -d' ' -f1)"
-          notes="$(gh release view v0.1.0 --json body --jq .body)"
-          updated="$(printf '%s\n' "$notes" | sed -E "s/glibc 2\\.44 or newer/glibc 2.39 or newer/; s/[0-9a-f]{64}/$hash/g")"
-          gh release edit v0.1.0 --notes "$updated"
+          notes="$(gh release view "${{ inputs.release_tag }}" --json body --jq .body)"
+          updated="$(printf '%s\n' "$notes" | sed -E "s/[0-9a-f]{64}/$hash/g")"
+          gh release edit "${{ inputs.release_tag }}" --notes "$updated"

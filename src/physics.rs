@@ -2203,11 +2203,16 @@ mod tests {
     fn kill_radius_removes_fluid_particles_and_empty_regions() {
         let mut scene = Scene {
             kill_radius: Some(1.0),
+            fluid_particle_radius: 0.08,
             ..Scene::default()
         };
-        let mut region =
-            crate::model::FluidRegion::from_rect(1, Vec2::new(10.0, 0.0), Vec2::new(10.2, 0.2))
-                .unwrap();
+        let mut region = crate::model::FluidRegion::from_rect_with_radius(
+            1,
+            Vec2::new(10.0, 0.0),
+            Vec2::new(10.2, 0.2),
+            scene.fluid_particle_radius,
+        )
+        .unwrap();
         region.particles[0].velocity = Vec2::new(1.0, 2.0);
         scene.fluids.push(region);
         let mut physics = Physics::new(&scene);

@@ -42,6 +42,11 @@
     <keyword>mechanics</keyword>
   </keywords>
   <releases>
+    <release version="0.1.1" date="2026-12-01">
+      <description>
+        <p>Improved default simulation settings and automated Ubuntu 24.04 release builds.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-11-28">
       <description>
         <p>First public release of Mechanica.</p>

@@ -1,6 +1,6 @@
 [package]
 name = "mechanica"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "An interactive 2D physics sandbox for Linux"
 license = "GPL-2.0-or-later"

@@ -510,7 +510,7 @@ pub struct CameraState {
     pub pixels_per_meter: f32,
 }
 
-pub const FLUID_PARTICLE_RADIUS: f32 = 0.08;
+pub const FLUID_PARTICLE_RADIUS: f32 = 0.04;
 pub const DEFAULT_FLUID_VISCOSITY: f32 = 0.05;
 pub const MAX_FLUID_PARTICLES_PER_REGION: usize = 5000;
 pub const MAX_FLUID_PARTICLES: usize = 20000;
@@ -569,6 +569,7 @@ pub struct FluidRegion {
 }
 
 impl FluidRegion {
+    #[cfg(test)]
     pub fn from_rect(id: ObjectId, min: Vec2, max: Vec2) -> Result<Self, String> {
         Self::from_rect_with_radius(id, min, max, FLUID_PARTICLE_RADIUS)
     }
@@ -711,11 +712,11 @@ fn default_kill_radius() -> Option<f32> {
 }
 
 fn default_solver_iterations() -> u32 {
-    8
+    3
 }
 
 fn default_substeps() -> u32 {
-    8
+    3
 }
 
 fn default_length_unit() -> f32 {
@@ -2700,8 +2701,8 @@ mod tests {
         .unwrap();
         assert_eq!(legacy.kill_radius, Some(300.0));
         assert_eq!(legacy.camera, None);
-        assert_eq!(legacy.solver_iterations, 8);
-        assert_eq!(legacy.substeps, 8);
+        assert_eq!(legacy.solver_iterations, 3);
+        assert_eq!(legacy.substeps, 3);
         assert_eq!(legacy.length_unit, 1.0);
         assert_eq!(legacy.num_internal_pgs_iterations, 1);
         assert_eq!(legacy.num_internal_stabilization_iterations, 1);
@@ -2906,7 +2907,9 @@ mod tests {
 
     #[test]
     fn fluid_region_from_rect_builds_a_centered_particle_grid() {
-        let region = FluidRegion::from_rect(7, Vec2::new(-1.0, 2.0), Vec2::new(-0.5, 2.4)).unwrap();
+        let region =
+            FluidRegion::from_rect_with_radius(7, Vec2::new(-1.0, 2.0), Vec2::new(-0.5, 2.4), 0.08)
+                .unwrap();
         assert_eq!(region.id, 7);
         assert_eq!(region.name, "Liquid");
         assert_eq!(region.density, 1000.0);
